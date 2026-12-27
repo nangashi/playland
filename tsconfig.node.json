@@ -12,6 +12,7 @@
   "include": [
     "vite.config.ts",
     "vitest.config.ts",
-    "scripts"
+    "scripts",
+    "test/safe-fetch.test.ts"
   ]
 }

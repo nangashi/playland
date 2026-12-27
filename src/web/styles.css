@@ -1472,6 +1472,19 @@ button.link-button {
   font-size: 12px;
 }
 
+/* 「非表示にする」の下に重ねる */
+.gallery .photo-cover {
+  position: absolute;
+  right: 4px;
+  top: 32px;
+  font-size: 12px;
+}
+
+.gallery .photo-cover.tag {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
 /* ---- ランキング ---- */
 .ranking-lead {
   margin: 0 2px 8px;
@@ -1662,20 +1675,26 @@ button.link-button {
   padding-left: 20px;
 }
 
+.inbox-photos-title {
+  margin: 12px 0 0;
+  font-size: 14px;
+}
+
 .inbox-photos {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 8px;
-  margin: 12px 0;
+  margin: 6px 0 12px;
 }
 
 .inbox-photo {
-  position: relative;
-  display: block;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-bottom: 4px;
   border: 2px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
-  cursor: pointer;
   background: var(--surface-2);
 }
 
@@ -1683,12 +1702,26 @@ button.link-button {
   border-color: var(--accent);
 }
 
-.inbox-photo input {
-  position: absolute;
-  top: 6px;
-  left: 6px;
+.inbox-photo-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.inbox-photo-choice input {
+  flex: none;
   width: 22px;
   height: 22px;
+  margin: 0;
+}
+
+.inbox-photo-choice:has(input:disabled) {
+  color: var(--muted);
+  cursor: default;
 }
 
 .inbox-photo img {
@@ -1703,10 +1736,17 @@ button.link-button {
 }
 
 .inbox-photo-caption {
-  display: block;
+  flex: 1;
+  margin: 0;
   padding: 4px 6px;
   font-size: 12px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.inbox-photo-credit {
+  display: block;
+  color: var(--muted);
 }
 
 .inbox-actions {

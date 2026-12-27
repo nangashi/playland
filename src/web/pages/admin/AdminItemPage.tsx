@@ -18,7 +18,7 @@ import {
   type MediaKind,
 } from "../../../domain/model";
 import { isKnownTagId, TAGS } from "../../../domain/tags";
-import { adminMediaUrl, fetchAdminItem, fetchAdminPlaces, patchItem, setMediaStatus, uploadMedia } from "../../api";
+import { adminMediaUrl, fetchAdminItem, fetchAdminPlaces, patchItem, setMediaCover, setMediaStatus, uploadMedia } from "../../api";
 import { AdminFrame, numberField, numberOrNull, requireParentSession, SaveMessage, useSave } from "./common";
 
 export async function adminItemLoader(args: LoaderFunctionArgs) {
@@ -388,6 +388,8 @@ function ItemForm({
 function MediaSection({ data, reload }: { data: AdminItemResponse; reload: () => void }) {
   const { status, run } = useSave();
   const [kind, setKind] = useState<MediaKind>("venue");
+  // 並びは一覧と同じなので、表示中の先頭が一覧の 1 枚
+  const coverId = data.media.find((m) => m.status === "active")?.id;
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -429,6 +431,18 @@ function MediaSection({ data, reload }: { data: AdminItemResponse; reload: () =>
                 {m.status === "hidden" ? "表示に戻す" : "非表示にする"}
               </button>
             )}
+            {m.status === "active" &&
+              (m.id === coverId ? (
+                <span className="tag photo-cover">一覧に使用中</span>
+              ) : (
+                <button
+                  type="button"
+                  className="text-button photo-cover"
+                  onClick={() => run(() => setMediaCover(m.id)).then((ok) => ok && reload())}
+                >
+                  一覧に使う
+                </button>
+              ))}
           </figure>
         ))}
       </div>

@@ -5,13 +5,9 @@ import { applyBundle } from "../src/ingest/apply";
 import { itemResolver, stagePhotos } from "../src/ingest/photos";
 import { httpD1, httpR2, resolveAccountId, type Fetch } from "../scripts/lib/cloudflare-http";
 import { checkBatchAtomic } from "../src/ops/check";
-import { seed } from "./helpers";
+import { seed, testPng } from "./helpers";
 
-// 1x1 の PNG
-const PNG = Uint8Array.from(
-  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
-  (c) => c.charCodeAt(0),
-);
+const PNG = testPng();
 
 const API = "https://api.cloudflare.com/client/v4/accounts/acc/";
 

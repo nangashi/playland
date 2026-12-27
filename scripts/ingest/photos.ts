@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { itemRefLabel, itemResolver, photoListSchema, stagePhotos, type PhotoList, type PhotoStageInput, type PhotoStageOutcome } from "../../src/ingest/photos";
+import { itemRefLabel, itemResolver, photoIntervalMs, photoListSchema, stagePhotos, type PhotoList, type PhotoStageInput, type PhotoStageOutcome } from "../../src/ingest/photos";
 import { safeFetchImage } from "./safe-fetch";
 
 export async function readPhotoList(path: string): Promise<PhotoList> {
@@ -27,7 +27,7 @@ export async function fetchAndStagePhotos(db: D1Database, bucket: R2Bucket, list
         input = { index, candidate, bytes: null, error: err instanceof Error ? err.message : String(err) };
       }
       // 取得先への負荷を抑える
-      await new Promise((r) => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, photoIntervalMs(candidate.image_url)));
     }
     const [outcome] = await stagePhotos(db, bucket, [input], { resolveItem: resolve });
     const mark = { staged: "✓", skipped_duplicate: "=", error: "✗" }[outcome!.result];

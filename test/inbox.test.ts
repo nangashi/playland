@@ -1,14 +1,12 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AdminInboxResponse, ItemDetailResponse } from "../src/domain/api";
+import { coverToSend, keepCover } from "../src/domain/admin";
 import { itemResolver, stagePhotos } from "../src/ingest/photos";
-import { get, parentLogin, seed, sendJson } from "./helpers";
+import { get, parentLogin, seed, sendJson, testPng } from "./helpers";
 
-// 1x1 の PNG と、中身の違う 2 枚目
-const PNG = Uint8Array.from(
-  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
-  (c) => c.charCodeAt(0),
-);
+// 取り込める大きさの PNG と、中身の違う 2 枚目
+const PNG = testPng();
 const PNG2 = Uint8Array.from([...PNG, 0]);
 
 /** it-draft（下書き）と it-park-spot（公開中）に採用待ちの写真を 2 枚ずつ置く */
@@ -140,5 +138,141 @@ describe("承認待ち", () => {
     await decide("it-draft", { version: 1, decision: "publish", accept_media_ids: [other] }, headers);
     const row = await env.DB.prepare("SELECT status FROM media WHERE id = ?").bind(other).first();
     expect(row).toEqual({ status: "pending" });
+  });
+});
+
+describe("承認待ちでの写真の入れ替え", () => {
+  const PARK = "it-park-spot";
+
+  /** 表示中の 2 枚（old1 が一覧の 1 枚）と採用待ちの 2 枚がある公開中の候補 */
+  async function setup() {
+    await env.DB.batch(
+      ["old1", "old2"].map((id, i) =>
+        env.DB
+          .prepare(
+            `INSERT INTO media (id, r2_key, item_id, kind, content_type, byte_size, sha256, sort_order, created_at)
+             VALUES (?, ?, ?, 'venue', 'image/png', 1, ?, ?, 'x')`,
+          )
+          .bind(id, `media/${id}`, PARK, id, i),
+      ),
+    );
+    const [new1, new2] = (await stage(PARK)) as [string, string];
+    return { new1, new2, headers: await parentLogin() };
+  }
+
+  const rows = async () =>
+    (
+      await env.DB.prepare("SELECT id, status, sort_order FROM media WHERE item_id = ? ORDER BY sort_order")
+        .bind(PARK)
+        .all<{ id: string; status: string; sort_order: number }>()
+    ).results;
+  const photoLogs = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT target_id, action, changed_fields FROM audit_log WHERE target_type = 'media' AND actor != 'ingest-photos' ORDER BY id",
+      ).all()
+    ).results;
+
+  it("いまの写真を外し、採用した写真を一覧の 1 枚にする（ほかの並びは変えない）", async () => {
+    const { new1, new2, headers } = await setup();
+    const body = { version: 1, decision: "photos", accept_media_ids: [new1, new2], hide_media_ids: ["old1"], cover_media_id: new2 };
+    expect((await decide(PARK, body, headers)).status).toBe(200);
+    expect(await rows()).toEqual([
+      { id: new2, status: "active", sort_order: -1 },
+      { id: "old1", status: "hidden", sort_order: 0 },
+      { id: "old2", status: "active", sort_order: 1 },
+      { id: new1, status: "active", sort_order: 2 },
+    ]);
+    const detail: ItemDetailResponse = await (await get(`/api/items/${PARK}`)).json();
+    expect(detail.cover?.id).toBe(new2);
+    expect(await photoLogs()).toEqual([
+      { target_id: "old1", action: "hide", changed_fields: '["status"]' },
+      { target_id: new2, action: "update", changed_fields: '["sort_order"]' },
+    ]);
+  });
+
+  it("いまの写真も一覧の 1 枚にでき、指定しなければ並びは変わらない", async () => {
+    const { new1, headers } = await setup();
+    expect((await decide(PARK, { version: 1, decision: "photos", accept_media_ids: [new1] }, headers)).status).toBe(200);
+    expect((await rows()).map((r) => r.id)).toEqual(["old1", "old2", new1]);
+    expect((await decide(PARK, { version: 2, decision: "photos", cover_media_id: "old2" }, headers)).status).toBe(200);
+    expect((await rows()).map((r) => r.id)).toEqual(["old2", "old1", new1]);
+  });
+
+  it("該当しない写真の指定は 409（形式の誤りは 400）で、何も変えない", async () => {
+    const { new1, new2, headers } = await setup();
+    const [other] = await stage("it-draft");
+    await env.DB.prepare("UPDATE media SET status = 'active' WHERE id = ?").bind(other).run();
+    const before = await rows();
+    for (const bad of [
+      { hide_media_ids: [other] },
+      { hide_media_ids: [new1] },
+      { hide_media_ids: ["old1", "no-such-media"] },
+      { cover_media_id: other },
+      { cover_media_id: "no-such-media" },
+      // 採用しない写真・外す写真
+      { cover_media_id: new2 },
+      { cover_media_id: "old1", hide_media_ids: ["old1"] },
+    ]) {
+      const res = await decide(PARK, { version: 1, decision: "photos", accept_media_ids: [new1], ...bad }, headers);
+      expect(res.status, JSON.stringify(bad)).toBe(409);
+      expect(await res.json()).toMatchObject({ current_version: 1 });
+    }
+    for (const bad of [{ hide_media_ids: "old1" }, { cover_media_id: 1 }]) {
+      expect((await decide(PARK, { version: 1, decision: "photos", ...bad }, headers)).status).toBe(400);
+    }
+    expect(await rows()).toEqual(before);
+    expect(await photoLogs()).toEqual([]);
+    expect(await env.DB.prepare("SELECT version FROM items WHERE id = ?").bind(PARK).first()).toEqual({ version: 1 });
+  });
+
+  it("版がずれていたら、写真の指定が古くても 409 で何も変えない", async () => {
+    const { new1, headers } = await setup();
+    const before = await rows();
+    for (const cover_media_id of [new1, "no-such-media"]) {
+      const body = { version: 99, decision: "photos", accept_media_ids: [new1], hide_media_ids: ["old1"], cover_media_id };
+      expect((await decide(PARK, body, headers)).status).toBe(409);
+    }
+    expect(await rows()).toEqual(before);
+    expect(await photoLogs()).toEqual([]);
+  });
+
+  it("見送りでは、外す・一覧に使うの指定を無視する", async () => {
+    await setup();
+    await env.DB.prepare("UPDATE items SET publish_status = 'draft' WHERE id = ?").bind(PARK).run();
+    const headers = await parentLogin();
+    const body = { version: 1, decision: "reject", hide_media_ids: ["old1"], cover_media_id: "no-such-media" };
+    expect((await decide(PARK, body, headers)).status).toBe(200);
+    expect(await rows()).toEqual([
+      { id: "old1", status: "active", sort_order: 0 },
+      { id: "old2", status: "active", sort_order: 1 },
+    ]);
+  });
+
+  it("画面の選び直し：残っていればそのまま、残らなければ先頭、なければ null", () => {
+    expect(keepCover("b", ["a", "b"])).toBe("b");
+    expect(keepCover("c", ["a", "b"])).toBe("a");
+    expect(keepCover(null, ["a"])).toBe("a");
+    expect(keepCover("a", [])).toBeNull();
+  });
+
+  it("画面から送る一覧の 1 枚：今のままなら null、変わるときだけ送る", () => {
+    const media = [
+      { id: "hidden", status: "hidden" as const },
+      { id: "old1", status: "active" as const },
+      { id: "old2", status: "active" as const },
+      { id: "new1", status: "pending" as const },
+    ];
+    const accepted = new Set(["new1"]);
+    expect(coverToSend("old1", media, accepted)).toBeNull();
+    expect(coverToSend("old2", media, accepted)).toBe("old2");
+    expect(coverToSend("new1", media, accepted)).toBe("new1");
+    expect(coverToSend(null, media, new Set())).toBeNull();
+    // いまの写真がなければ、選んだ候補を送る
+    expect(coverToSend("new1", [media[3]!], accepted)).toBe("new1");
+    // 採用待ちが今の 1 枚より前に並ぶ（採用待ちの後に手動で追加した写真が一覧の 1 枚）
+    const pendingFirst = [media[3]!, media[1]!];
+    expect(coverToSend("old1", pendingFirst, accepted)).toBe("old1");
+    expect(coverToSend("old1", pendingFirst, new Set())).toBeNull();
   });
 });

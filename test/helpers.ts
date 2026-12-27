@@ -65,3 +65,15 @@ export async function parentLogin(pin = "1234"): Promise<Record<string, string>>
   if (!cookie) throw new Error("no cookie");
   return { Cookie: cookie };
 }
+
+/** 縦横を指定した試験用の PNG（1x1 の PNG のヘッダーの縦横だけを書き換えたもの。既定は取り込める大きさ） */
+export function testPng(width = 640, height = 480): Uint8Array<ArrayBuffer> {
+  const bytes = Uint8Array.from(
+    atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+    (c) => c.charCodeAt(0),
+  );
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}

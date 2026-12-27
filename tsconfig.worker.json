@@ -15,5 +15,8 @@
     "src/ingest",
     "src/ops",
     "test"
+  ],
+  "exclude": [
+    "test/safe-fetch.test.ts"
   ]
 }

@@ -2,9 +2,12 @@ import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
 import { MAX_IMAGE_BYTES, sniffImageType, type ImageContentType } from "../../src/domain/image";
 import { checkFetchUrl, isPublicAddress } from "../../src/ingest/netguard";
+import { PHOTO_USER_AGENT, retryWaitMs } from "../../src/ingest/photos";
 
 const MAX_REDIRECTS = 3;
 const TIMEOUT_MS = 20_000;
+/** 混雑の応答での再試行の上限。Wikimedia は短い Retry-After の 429 を続けて返すことがある */
+const MAX_RETRIES = 3;
 
 /** 通信を HTTPS プロキシ経由で行う環境か（Claude Code のサンドボックスなど） */
 function viaHttpsProxy(): boolean {
@@ -32,13 +35,14 @@ async function assertPublicHost(hostname: string) {
 
 /**
  * 画像を安全に取得する：https のみ・内部アドレス拒否・リダイレクト先も再検査・
- * 時間とサイズの上限・実際の内容で形式を判定。
+ * 時間とサイズの上限・実際の内容で形式を判定。混雑の応答（429・503）は、指定が 60 秒以内なら待って最大 3 回まで再試行する。
  * （名前解決と接続の間に宛先が変わる攻撃は完全には防げないため、ローカルの取り込み用途に限る）
  */
 export async function safeFetchImage(
   rawUrl: string,
 ): Promise<{ bytes: Uint8Array; contentType: ImageContentType; finalUrl: string }> {
   let current = rawUrl;
+  let retries = 0;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const checked = checkFetchUrl(current);
     if (!checked.ok) throw new Error(checked.reason);
@@ -47,8 +51,17 @@ export async function safeFetchImage(
     const res = await fetch(checked.url, {
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { Accept: "image/jpeg,image/png,image/webp;q=0.9,*/*;q=0.1" },
+      headers: { Accept: "image/jpeg,image/png,image/webp;q=0.9,*/*;q=0.1", "User-Agent": PHOTO_USER_AGENT },
     });
+    const wait = retries < MAX_RETRIES ? retryWaitMs(res.status, res.headers.get("retry-after")) : null;
+    if (wait !== null) {
+      retries++;
+      await res.body?.cancel();
+      await new Promise((r) => setTimeout(r, wait));
+      // 同じ URL を検査からやり直す（リダイレクトの回数には数えない）
+      hop--;
+      continue;
+    }
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) throw new Error("リダイレクト先がありません");
