@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-router";
 import type { ItemCard as ItemCardData } from "../../domain/api";
 import { ApiError, fetchRanking, saveRanking } from "../api";
+import { AppTitle } from "../components/AppTitle";
 import { ItemCard } from "../components/ItemCard";
 import { MainTabs } from "../components/MainTabs";
 import { useDragReorder } from "../components/useDragReorder";
@@ -82,7 +83,7 @@ export function RankingPage() {
   return (
     <main className="page">
       <header className="topbar">
-        <h1 className="app-title">おでかけ候補</h1>
+        <AppTitle />
         <MainTabs />
         <Link to="/admin" className="topbar-link">
           管理

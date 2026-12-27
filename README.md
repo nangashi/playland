@@ -121,7 +121,13 @@ mkdir -p .claude/skills/collect-outings && ln -s ../../../skills/collect-outings
 - マニフェスト・アイコン・Service Worker も Access の内側にあるため、マニフェストは `crossorigin="use-credentials"` で取る。
 - Service Worker（`public/sw.js`、本番ビルドのときだけ登録）は、通信できないときの案内（`/offline.html`）を出すだけ。
   家族のデータ（`/api/*`）・写真・画面のスクリプトは端末のキャッシュに保存しない。
-- アイコンは `pnpm icons`（`scripts/dev/icons.ts`）で作り直す。
+- アイコンの原画は `scripts/dev/icon.svg` と `icon-small.svg`（ブラウザのタブ用、顔なし）。直したら `pnpm icons` で
+  `public/icons/v2/` の PNG とマニフェストの `icons` を書き出す（どちらも手で直さない）。
+- マニフェストのアイコンは PNG を data: URI で埋め込む。Android の Chrome はアイコンをログイン情報なしで取りに行くため、
+  Access の内側の別ファイルは読めない恐れがある。
+- `public/icons/` 直下の古い 5 枚は、家族の端末の入れ替えが済むまで残す。
+- 端末のアイコンの入れ替え：iPhone は Safari で「ホーム画面に追加」し直し、新しい方が開けるのを確かめてから古い方を消す。
+  Android は自動で変わらなければ追加し直す。
 
 ## データの扱い
 
