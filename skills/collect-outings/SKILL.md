@@ -91,10 +91,24 @@ pnpm ingest sources                       # 収集元（config/sources.yaml）
 
 家族内の私的な利用として、出典を記録して保存する方針。施設の外観や、遊び・体験の特徴が分かる写真を選ぶ（1 候補 2〜4 枚）。
 
-1. 各施設の公式ページから、ページ上にある画像 URL だけを挙げる（推測しない）。ロゴ・アイコン・地図・文字だけの画像・告知バナーは除く。
-2. `.local/ingest/photos-<batch_id>.json` に書く（形式は `src/ingest/photos.ts` の `photoListSchema`）。
+1. 次の順に探す。画像 URL は API の結果かページ上にあるものだけを挙げる（推測しない）。
+   ロゴ・アイコン・地図・文字だけの画像・告知バナーは除く。**Google マップの写真は使わない。**
+   1. **Wikimedia Commons**（優先）。施設名で検索し、別の施設の写真でないかをファイルのページの説明で確かめる。
+      `https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrsearch=<施設名>&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1280`
+
+      | 項目 | 入れる値 |
+      | --- | --- |
+      | `image_url` | API の `thumburl`（幅 1280px） |
+      | `page_url` | ファイルのページ（API の `descriptionurl`） |
+      | `credit` | `撮影者名 / ライセンス名（Wikimedia Commons）`。`extmetadata` の `Artist`（HTML のタグは除く）と `LicenseShortName` |
+
+   2. **公式サイト**（Commons に合う写真がないとき）。先にサイトの利用規約・著作権の記載を確認し、
+      **複製を禁じるもの・条件を確認できないものは使わない**。`page_url` は掲載ページ、`credit` は掲載元。
+   使える写真がなければ挙げない（写真のない候補のままでよい）。
+2. 長い辺が 640px 未満の画像と、縦横を読み取れない画像は登録されない（固定コードがエラーにする）。小さい画像は初めから挙げない。
+3. `.local/ingest/photos-<batch_id>.json` に書く（形式は `src/ingest/photos.ts` の `photoListSchema`）。
    候補は出典キー（`source_id` + `source_key`）で指定する。出典キーのない候補は `item_id` で指定する。
-   `kind` は venue（施設の外観・設備）／past_event（過去のワークショップ等の様子）／image（イメージ）。`credit` は掲載元、`caption` は写っているもの。
+   `kind` は venue（施設の外観・設備）／past_event（過去のワークショップ等の様子）／image（イメージ）。`credit` は上のとおり、`caption` は写っているもの。
 
 ### 6. 検証して、下書きで登録する
 
@@ -106,7 +120,8 @@ pnpm ingest run .local/ingest/<batch_id>.json --target local --photos .local/ing
 `run` は、検証 → 下書きで登録（要確認の候補も含む。照合で見つかった重複の疑いなどは「確認してほしい点」に残る）→
 住所から座標（国土地理院 住所検索・おおよその位置）→ 自宅からの距離 → 写真を取得して採用待ちで保存、をまとめて行う。
 同じ出典キーは登録済みとしてスキップするので、途中で失敗しても同じコマンドの再実行で続きから完了できる。
-写真の取得先は https のみ・内部アドレス拒否・5MB まで・実際の内容で形式を判定（固定コードが検査する）。
+写真の取得先は https のみ・内部アドレス拒否・5MB まで・長い辺 640px 以上・実際の内容で形式を判定（固定コードが検査する）。
+wikimedia.org からは 1 枚ごとに 5 秒空けるので、枚数が多いと時間がかかる。
 
 ### 7. 親に承認待ちの URL を渡す
 
@@ -114,7 +129,7 @@ pnpm ingest run .local/ingest/<batch_id>.json --target local --photos .local/ing
    サンドボックスの中で起動したサーバーには親のブラウザーから繋がらないため、あなたは起動しない。
 2. 親に **承認待ちの URL（`http://localhost:5173/admin/inbox`）** と、短い要約（登録した件数・スキップした件数と理由・特に確認してほしい点・タグの提案）を伝える。
    PIN の入力を求められたら、親が入力する。
-3. 親は画面で、候補ごとに内容・根拠・確認してほしい点・写真を見て、写真にチェックを付けて「公開する」か「見送る」を押す。
+3. 親は画面で、候補ごとに内容・根拠・確認してほしい点・写真を見て、残す写真と一覧に使う 1 枚を選んで「公開する」か「見送る」を押す。
    細かい修正は「内容を直す」（候補の編集画面）、位置が未設定の場所は地図で指定する。**あなたは親の返事を待たなくてよい。**
 
 見送った候補は非表示で残り、同じ出典キーでは再び取り込まれない。採用されなかった写真は消える。
