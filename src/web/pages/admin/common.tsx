@@ -9,8 +9,10 @@ import {
   useRevalidator,
   useSearchParams,
   type LoaderFunctionArgs,
+  type ShouldRevalidateFunctionArgs,
 } from "react-router";
 import type { PublishStatus, RainPolicy } from "../../../domain/model";
+import { FROM_LIST, listReturnUrl } from "../../adminListState";
 import { ApiError, endAdminSession, fetchAdminInbox, fetchAdminSession, startAdminSession } from "../../api";
 
 /** 管理画面だけで使う言葉（家族の画面の表記は src/domain/labels.ts） */
@@ -40,6 +42,13 @@ export async function adminLayoutLoader(args: LoaderFunctionArgs) {
   return { inboxCount: inbox.entries.length };
 }
 
+/** 一覧の絞り込みは画面側で行うので、URL の検索条件が変わっただけなら読み込み直さない（文字入力のたびに通信しない） */
+export function revalidateUnlessFiltering({ currentUrl, nextUrl, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  const filtering =
+    currentUrl.pathname === "/admin/items" && nextUrl.pathname === "/admin/items" && currentUrl.search !== nextUrl.search;
+  return filtering ? false : defaultShouldRevalidate;
+}
+
 /** 「管理を終える」。画面の移動として扱い、未保存の知らせで止まったときはセッションを終えない */
 export async function adminLogoutLoader() {
   await endAdminSession().catch(() => undefined);
@@ -60,20 +69,31 @@ export function withInboxReturn(path: string, itemId: string | null): string {
 }
 
 export function useInboxReturn(): string | null {
-  return useSearchParams()[0].get(FROM_INBOX);
+  return useSearchParams()[0].get(FROM_INBOX) || null;
+}
+
+/** 編集画面から別の編集画面へ移る URL。戻り先（確認画面の候補・一覧の絞り込み）だけを引き継ぐ */
+export function useKeepReturn(): (path: string) => string {
+  const [params] = useSearchParams();
+  const kept = new URLSearchParams();
+  for (const key of [FROM_INBOX, FROM_LIST]) {
+    const value = params.get(key);
+    if (value) kept.set(key, value);
+  }
+  const search = kept.toString();
+  return (path) => (search ? `${path}?${search}` : path);
 }
 
 /** 管理画面の共通の枠：やれることごとのタブ。各タブの中身は Outlet に入る */
 export function AdminLayout() {
   const { inboxCount } = useLoaderData<typeof adminLayoutLoader>();
   const { pathname } = useLocation();
-  // 編集画面は一覧から開くので、一覧のタブを選択中として扱う（確認画面から来たときは「確認する」）
+  // 編集・追加の画面は一覧から開くので、一覧のタブを選択中として扱う（確認画面から来たときは「確認する」）
   const fromInbox = useInboxReturn() !== null;
   const editing = pathname.startsWith("/admin/items/") || pathname.startsWith("/admin/places/");
   const tabs = [
     { to: "/admin/inbox", label: "確認する", count: inboxCount, active: pathname === "/admin/inbox" || (editing && fromInbox) },
-    { to: "/admin/items", label: "お出かけ先", active: pathname === "/admin/items" || (editing && !fromInbox) },
-    { to: "/admin/new", label: "追加", active: pathname === "/admin/new" },
+    { to: "/admin/items", label: "お出かけ先", active: pathname === "/admin/items" || pathname === "/admin/new" || (editing && !fromInbox) },
     { to: "/admin/settings", label: "設定", active: pathname === "/admin/settings" },
   ];
 
@@ -109,17 +129,31 @@ export function AdminLayout() {
   );
 }
 
-/** タブの中の 1 画面。見出しと、必要なら元の画面へ戻るリンク */
-export function AdminFrame({ title, back, children }: { title: string; back?: boolean; children: ReactNode }) {
+/** タブの中の 1 画面。見出しと、必要なら元の画面へ戻るリンク・見出しの横の操作 */
+export function AdminFrame({
+  title,
+  back,
+  action,
+  children,
+}: {
+  title: string;
+  back?: boolean;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   const inboxItem = useInboxReturn();
+  const [params] = useSearchParams();
   return (
     <>
       {back && (
         <p className="admin-back">
-          {inboxItem ? <Link to={inboxUrl(inboxItem)}>← 確認に戻る</Link> : <Link to="/admin/items">← お出かけ先の一覧</Link>}
+          {inboxItem ? <Link to={inboxUrl(inboxItem)}>← 確認に戻る</Link> : <Link to={listReturnUrl(params)}>← お出かけ先の一覧</Link>}
         </p>
       )}
-      <h1 className="section-title admin-section-title">{title}</h1>
+      <div className="admin-title-row">
+        <h1 className="section-title admin-section-title">{title}</h1>
+        {action}
+      </div>
       {children}
     </>
   );

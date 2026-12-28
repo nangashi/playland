@@ -16,6 +16,7 @@ import {
   tagAssessments,
   transportModes,
 } from "./model";
+import { missingKinds } from "./publish";
 import { isKnownTagId } from "./tags";
 import { isReading, matchesAllTerms, READING_ERROR, searchTerms } from "./textMatch";
 import type { AdminItemSummary } from "./api";
@@ -211,6 +212,23 @@ export const settingsPatchSchema = z
   );
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 
+/** 出発地の緯度・経度の入力（文字のまま）の誤り。なければ null。registered は位置が登録済みか（登録済みの位置は消せない） */
+export function originInputError(
+  latitude: string,
+  longitude: string,
+  registered: boolean,
+): { field: "latitude" | "longitude"; message: string } | null {
+  const [lat, lng] = [latitude.trim(), longitude.trim()];
+  if (lat === "" && lng === "") {
+    return registered ? { field: "latitude", message: "出発地の位置は消せません。緯度と経度を入れてください" } : null;
+  }
+  // 空欄は Number では 0 になるため、先に分ける
+  const valid = (v: string, max: number) => v !== "" && Math.abs(Number(v)) <= max;
+  if (!valid(lat, 90)) return { field: "latitude", message: "緯度は -90 から 90 までの数字で入れてください" };
+  if (!valid(lng, 180)) return { field: "longitude", message: "経度は -180 から 180 までの数字で入れてください" };
+  return null;
+}
+
 export const mediaUploadFieldsSchema = z
   .object({
     item_id: idSchema.optional(),
@@ -310,18 +328,52 @@ export function applyPhotoChoice(
   return { accepted: new Set(accepted), removed: new Set(removed), cover: keepCover(saved?.cover ?? null, remaining) };
 }
 
+/** 一覧で絞り込める「足りないもの」。公開の前に決めるものに、写真を足したもの */
+export const itemGaps = [...missingKinds, "photo"] as const;
+export type ItemGap = (typeof itemGaps)[number];
+
+export function gapsOf(item: Pick<AdminItemSummary, "missing" | "active_photo_count">): ItemGap[] {
+  return itemGaps.filter((g) => (g === "photo" ? item.active_photo_count === 0 : item.missing.includes(g)));
+}
+
+export interface AdminItemFilter {
+  /** null はすべて */
+  status: PublishStatus | null;
+  /** 足りないもの（1 つだけ）。null は指定なし */
+  gap: ItemGap | null;
+  query: string;
+}
+
 /**
- * 管理画面の候補一覧の絞り込み（画面側で実行）。公開状態（null=すべて）と文字列検索。
+ * 管理画面の候補一覧の絞り込み（画面側で実行）。公開状態・足りないもの・文字列検索のすべてに合うもの。
  * 文字列は候補名・読み・場所名・場所の住所を対象に、空白で分けた語の AND 部分一致（表記ゆれを吸収）
  */
-export function filterAdminItems<T extends AdminItemSummary>(
-  items: readonly T[],
-  filter: { status: PublishStatus | null; query: string },
-): T[] {
+export function filterAdminItems<T extends AdminItemSummary>(items: readonly T[], filter: AdminItemFilter): T[] {
   const terms = searchTerms(filter.query);
   return items.filter(
     (i) =>
       (filter.status === null || i.publish_status === filter.status) &&
+      (filter.gap === null || gapsOf(i).includes(filter.gap)) &&
       matchesAllTerms([i.title, i.title_reading, i.place_name, i.place_address], terms),
   );
+}
+
+/** 状態ごとの件数（all はすべて）。足りないものと検索語で絞ったあとの数で、その状態を選んだ結果の数と同じになる */
+export function countStatuses(
+  items: readonly AdminItemSummary[],
+  filter: Omit<AdminItemFilter, "status">,
+): Record<PublishStatus | "all", number> {
+  const matched = filterAdminItems(items, { ...filter, status: null });
+  const counts = { all: matched.length, draft: 0, published: 0, hidden: 0 };
+  for (const item of matched) counts[item.publish_status]++;
+  return counts;
+}
+
+/** 足りないものごとの件数。状態と検索語で絞ったあとの数で、その「足りないもの」を選んだ結果の数と同じになる */
+export function countGaps(items: readonly AdminItemSummary[], filter: Omit<AdminItemFilter, "gap">): Record<ItemGap, number> {
+  const counts: Record<ItemGap, number> = { rain: 0, position: 0, tags: 0, photo: 0 };
+  for (const item of filterAdminItems(items, { ...filter, gap: null })) {
+    for (const gap of gapsOf(item)) counts[gap]++;
+  }
+  return counts;
 }

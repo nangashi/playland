@@ -27,10 +27,9 @@ import {
   SaveMessage,
   STATUS_LABEL,
   UNDECIDED,
-  useInboxReturn,
+  useKeepReturn,
   useSave,
   useUnsavedGuard,
-  withInboxReturn,
 } from "./common";
 import { sameTagIds, TagChips, toggleTagId } from "./TagChips";
 
@@ -93,7 +92,7 @@ export function AdminItemPage() {
   const [formDirty, setFormDirty] = useState(false);
   const [mediaDirty, setMediaDirty] = useState(false);
   const guard = useUnsavedGuard(formDirty || mediaDirty);
-  const inboxItem = useInboxReturn();
+  const keepReturn = useKeepReturn();
   const { item } = data;
   return (
     <AdminFrame title="お出かけ先の編集" back>
@@ -105,7 +104,7 @@ export function AdminItemPage() {
           </>
         )}
         {item.place_id && (
-          <Link to={withInboxReturn(`/admin/places/${encodeURIComponent(item.place_id)}`, inboxItem)}>場所・移動を編集</Link>
+          <Link to={keepReturn(`/admin/places/${encodeURIComponent(item.place_id)}`)}>場所・移動を編集</Link>
         )}
       </p>
       {/* 読み込み直したら、フォームを最新の値で作り直す */}
