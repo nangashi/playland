@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-router";
 import type { PlacePatchInput, TransportPatchInput } from "../../../domain/admin";
 import type { AdminPlaceResponse } from "../../../domain/api";
@@ -14,7 +15,7 @@ import {
   type TransportMode,
 } from "../../../domain/model";
 import { fetchAdminPlace, patchPlace, patchTransport } from "../../api";
-import { AdminFrame, numberField, numberOrNull, requireParentSession, SaveMessage, useSave } from "./common";
+import { AdminFrame, numberField, numberOrNull, requireParentSession, NOT_CHOSEN, SaveMessage, useSave, useUnsavedGuard } from "./common";
 
 const PinPicker = lazy(() => import("../../map/PinPicker"));
 
@@ -25,31 +26,72 @@ export async function adminPlaceLoader(args: LoaderFunctionArgs) {
 
 export function AdminPlacePage() {
   const data = useLoaderData<typeof adminPlaceLoader>();
-  const revalidator = useRevalidator();
-  const placeSave = useSave();
-  const transportSave = useSave();
+  const [placeDirty, setPlaceDirty] = useState(false);
+  const [transportDirty, setTransportDirty] = useState(false);
+  const guard = useUnsavedGuard(placeDirty || transportDirty);
+  const place = useFormSave();
+  const transport = useFormSave();
+  // 場所の版は共通なので、片方の保存が終わるまで、もう片方も送らない
+  const busy = place.save.busy || transport.save.busy;
+  // 片方を保存すると場所の版が上がるが、もう片方の入力中の内容は残す（中身が変わったときだけ作り直す）
+  const { version: _version, home_distance_km: _distance, ...placeContent } = data.place;
+  const transportContent = [data.preferences, data.estimates, data.origin_version];
   return (
     <AdminFrame title="場所・移動の編集" back>
-      <PlaceForm key={`p:${data.place.version}`} data={data} save={placeSave} reload={revalidator.revalidate} />
-      <TransportForm key={`t:${data.place.version}`} data={data} save={transportSave} reload={revalidator.revalidate} />
+      <PlaceForm key={`p:${place.count}:${JSON.stringify(placeContent)}`} data={data} form={place} busy={busy} onDirty={setPlaceDirty} />
+      <TransportForm
+        key={`t:${transport.count}:${JSON.stringify(transportContent)}`}
+        data={data}
+        form={transport}
+        busy={busy}
+        onDirty={setTransportDirty}
+      />
+      {guard.dialog}
     </AdminFrame>
   );
 }
 
-const ACCURACY_LABEL = { exact: "正確な地点", approximate: "おおよその位置（町丁目の代表点など）", unknown: "未確認" };
+interface FormProps {
+  data: AdminPlaceResponse;
+  form: ReturnType<typeof useFormSave>;
+  busy: boolean;
+  onDirty: (dirty: boolean) => void;
+}
 
-function PlaceForm({ data, save, reload }: { data: AdminPlaceResponse; save: ReturnType<typeof useSave>; reload: () => void }) {
+/** 保存の結果は、作り直されるフォームの外で保持する。reload は最新を読み込んで、そのフォームだけを作り直す */
+function useFormSave() {
+  const revalidator = useRevalidator();
+  const save = useSave();
+  const [count, setCount] = useState(0);
+  async function reload() {
+    await revalidator.revalidate();
+    // 作り直したフォームの中で「保存しました」に替わるように、先に反映する（読み上げのため）
+    flushSync(() => setCount((n) => n + 1));
+  }
+  return {
+    save,
+    count,
+    reload,
+    discard: () => {
+      save.reset();
+      return reload();
+    },
+  };
+}
+
+const ACCURACY_LABEL = { exact: "正確な地点", approximate: "おおよその位置（町丁目の代表点など）", unknown: NOT_CHOSEN };
+
+function PlaceForm({ data, form, busy, onDirty }: FormProps) {
   const [place, setPlace] = useState<PlaceRecord>(data.place);
   const [lat, setLat] = useState(numberField(data.place.latitude));
   const [lng, setLng] = useState(numberField(data.place.longitude));
-  const { status, run } = save;
+  const { status, run, unchanged } = form.save;
   const set = <K extends keyof PlaceRecord>(k: K, v: PlaceRecord[K]) => setPlace((p) => ({ ...p, [k]: v }));
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  function buildPatch(): PlacePatchInput {
     const patch: Record<string, unknown> = { version: data.place.version };
     for (const k of ["name", "address_text", "position_accuracy", "google_place_id", "google_maps_url"] as const) {
-      if (place[k] !== data.place[k]) patch[k] = place[k];
+      if ((place[k] || null) !== data.place[k]) patch[k] = place[k];
     }
     const latitude = numberOrNull(lat);
     const longitude = numberOrNull(lng);
@@ -57,8 +99,19 @@ function PlaceForm({ data, save, reload }: { data: AdminPlaceResponse; save: Ret
       patch.latitude = latitude;
       patch.longitude = longitude;
     }
-    if (Object.keys(patch).length === 1) return;
-    if (await run(() => patchPlace(data.place.id, patch as PlacePatchInput))) reload();
+    return patch as PlacePatchInput;
+  }
+  const changed = Object.keys(buildPatch()).length > 1;
+  useEffect(() => onDirty(changed), [changed, onDirty]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!changed) return unchanged();
+    await run(async () => {
+      await patchPlace(data.place.id, buildPatch());
+      onDirty(false);
+      await form.reload();
+    });
   }
 
   return (
@@ -114,10 +167,10 @@ function PlaceForm({ data, save, reload }: { data: AdminPlaceResponse; save: Ret
           Googleマップの施設 URL（同じ施設だと確認したもの）
           <input type="url" value={place.google_maps_url ?? ""} onChange={(e) => set("google_maps_url", e.target.value)} />
         </label>
-        <button type="submit" className="link-button" disabled={status.kind === "saving"}>
+        <button type="submit" className="link-button" disabled={busy}>
           場所を保存
         </button>
-        <SaveMessage status={status} onReload={reload} />
+        <SaveMessage status={status} onReload={form.discard} />
       </fieldset>
     </form>
   );
@@ -165,10 +218,13 @@ function initialRows(data: AdminPlaceResponse): Record<TransportMode, ModeRow> {
   return rows;
 }
 
-function TransportForm({ data, save, reload }: { data: AdminPlaceResponse; save: ReturnType<typeof useSave>; reload: () => void }) {
+function TransportForm({ data, form, busy, onDirty }: FormProps) {
   const [rows, setRows] = useState(() => initialRows(data));
-  const { status, run } = save;
+  const { status, run, unchanged } = form.save;
   const setRow = (mode: TransportMode, next: Partial<ModeRow>) => setRows((r) => ({ ...r, [mode]: { ...r[mode], ...next } }));
+
+  const changed = JSON.stringify(rows) !== JSON.stringify(initialRows(data));
+  useEffect(() => onDirty(changed), [changed, onDirty]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -198,8 +254,12 @@ function TransportForm({ data, save, reload }: { data: AdminPlaceResponse; save:
         }
       }
     }
-    if (patch.preferences!.length === 0 && patch.estimates!.length === 0) return;
-    if (await run(() => patchTransport(data.place.id, patch))) reload();
+    if (patch.preferences!.length === 0 && patch.estimates!.length === 0) return unchanged();
+    await run(async () => {
+      await patchTransport(data.place.id, patch);
+      onDirty(false);
+      await form.reload();
+    });
   }
 
   return (
@@ -207,16 +267,15 @@ function TransportForm({ data, save, reload }: { data: AdminPlaceResponse; save:
       <fieldset>
         <legend>移動</legend>
         <p className="hint">
-          時間は、経路サービスで調べた結果や実際に確認した目安を入れます（出発地の版 {data.origin_version}）。
-          分からない場合は「未確認」のままにしてください。
+          時間は、経路サービスで調べた結果や実際に確認した目安を入れます。分からない場合は「入力なし」のままにしてください。
         </p>
         {transportModes.map((mode) => {
           const r = rows[mode];
           return (
             <div key={mode} className="mode-block">
-              <h3>
+              <h2>
                 {modeLabel[mode]}
-              </h3>
+              </h2>
               <label>
                 表示
                 <select value={r.visibility} onChange={(e) => setRow(mode, { visibility: e.target.value as ModeVisibility })}>
@@ -234,7 +293,7 @@ function TransportForm({ data, save, reload }: { data: AdminPlaceResponse; save:
               <label>
                 所要時間
                 <select value={r.choice} onChange={(e) => setRow(mode, { choice: e.target.value as EstimateChoice })}>
-                  <option value="unknown">未確認</option>
+                  <option value="unknown">入力なし</option>
                   <option value="estimated">時間を入力</option>
                   <option value="no_route">この手段では行けない（確認済み）</option>
                 </select>
@@ -280,10 +339,10 @@ function TransportForm({ data, save, reload }: { data: AdminPlaceResponse; save:
             </div>
           );
         })}
-        <button type="submit" className="link-button" disabled={status.kind === "saving"}>
+        <button type="submit" className="link-button" disabled={busy}>
           移動を保存
         </button>
-        <SaveMessage status={status} onReload={reload} />
+        <SaveMessage status={status} onReload={form.discard} />
       </fieldset>
     </form>
   );

@@ -3,7 +3,7 @@ import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-ro
 import type { SettingsPatchInput } from "../../../domain/admin";
 import type { AdminSettingsResponse } from "../../../domain/api";
 import { fetchAdminSettings, patchSettings } from "../../api";
-import { AdminFrame, numberField, numberOrNull, requireParentSession, SaveMessage, useSave } from "./common";
+import { AdminFrame, numberField, numberOrNull, requireParentSession, SaveMessage, useSave, useUnsavedGuard } from "./common";
 
 const PinPicker = lazy(() => import("../../map/PinPicker"));
 
@@ -17,7 +17,7 @@ export function AdminSettingsPage() {
   const revalidator = useRevalidator();
   const save = useSave();
   return (
-    <AdminFrame title="家族の設定">
+    <AdminFrame title="設定">
       <SettingsForm key={data.version} data={data} save={save} reload={revalidator.revalidate} />
     </AdminFrame>
   );
@@ -30,17 +30,16 @@ function SettingsForm({
 }: {
   data: AdminSettingsResponse;
   save: ReturnType<typeof useSave>;
-  reload: () => void;
+  reload: () => Promise<void>;
 }) {
   const [label, setLabel] = useState(data.origin_label);
   const [lat, setLat] = useState(numberField(data.origin_latitude));
   const [lng, setLng] = useState(numberField(data.origin_longitude));
   const [bike, setBike] = useState(String(data.bicycle_max_minutes));
   const [bump, setBump] = useState(false);
-  const { status, run } = save;
+  const { status, busy, run } = save;
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  function buildPatch(): SettingsPatchInput {
     const patch: SettingsPatchInput = { version: data.version };
     if (label !== data.origin_label) patch.origin_label = label;
     const latitude = numberOrNull(lat);
@@ -52,8 +51,19 @@ function SettingsForm({
     const minutes = numberOrNull(bike);
     if (minutes !== null && minutes !== data.bicycle_max_minutes) patch.bicycle_max_minutes = minutes;
     if (bump) patch.bump_origin_version = true;
-    if (Object.keys(patch).length === 1) return;
-    if (await run(() => patchSettings(patch))) reload();
+    return patch;
+  }
+  const changed = Object.keys(buildPatch()).length > 1;
+  const guard = useUnsavedGuard(changed);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!changed) return save.unchanged();
+    await run(async () => {
+      await patchSettings(buildPatch());
+      guard.release();
+      await reload();
+    });
   }
 
   return (
@@ -62,7 +72,7 @@ function SettingsForm({
         <legend>出発地</legend>
         <p className="hint">
           出発地の座標は親の画面だけで扱い、子ども向けの画面や一般の API には出しません。
-          出発地を変えると、これまでの所要時間は「前の出発地の値」として扱われ、検索には使われなくなります（現在の版 {data.origin_version}）。
+          出発地を変えると、これまでの所要時間は「前の出発地の値」として扱われ、検索には使われなくなります。
         </p>
         <label>
           呼び名
@@ -101,10 +111,17 @@ function SettingsForm({
           <input type="number" min={1} max={180} value={bike} onChange={(e) => setBike(e.target.value)} required />
         </label>
       </fieldset>
-      <button type="submit" className="link-button" disabled={status.kind === "saving"}>
+      <button type="submit" className="link-button" disabled={busy}>
         保存する
       </button>
-      <SaveMessage status={status} onReload={reload} />
+      <SaveMessage
+        status={status}
+        onReload={() => {
+          save.reset();
+          reload();
+        }}
+      />
+      {guard.dialog}
     </form>
   );
 }
