@@ -1,0 +1,18 @@
+<!-- アイコンの原画（みちしるべ）。主役は maskable の安全領域（中央の直径 80%）に収める -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#2f9fe0"/>
+  <path d="M0 404q130-58 270-28t242-14v150H0z" fill="#3fae5a"/>
+  <rect x="236" y="74" width="40" height="352" rx="14" fill="#7a4a24"/>
+  <path d="M122 104h212q10 0 17 7l54 52q9 9 0 18l-54 52q-7 7-17 7H122a18 18 0 0 1-18-18V122a18 18 0 0 1 18-18z" fill="#fff"/>
+  <path d="M390 256H178q-10 0-17 7l-54 52q-9 9 0 18l54 52q7 7 17 7h212a18 18 0 0 0 18-18V274a18 18 0 0 0-18-18z" fill="#ffd23c"/>
+  <g fill="#1d3b52">
+    <circle cx="183.7" cy="154" r="13.8"/>
+    <circle cx="280.3" cy="154" r="13.8"/>
+    <circle cx="231.7" cy="306" r="13.8"/>
+    <circle cx="328.3" cy="306" r="13.8"/>
+  </g>
+  <g fill="none" stroke="#1d3b52" stroke-width="12.65" stroke-linecap="round">
+    <path d="M206.7 172.4q25.3 29.9 50.6 0"/>
+    <path d="M254.7 324.4q25.3 29.9 50.6 0"/>
+  </g>
+</svg>

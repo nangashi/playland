@@ -137,12 +137,29 @@ a {
 }
 
 .app-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   font-size: 17px;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.app-title-icon {
+  flex: none;
+  border-radius: 22%;
+}
+
+/* 狭い画面では、見出し・タブ・「管理」を1行に収めるためにアイコンを隠す */
+@media (max-width: 359px) {
+  .app-title-icon {
+    display: none;
+  }
 }
 
 .topbar-link {
+  white-space: nowrap;
   font-size: 13px;
   color: var(--muted);
   text-decoration: none;
