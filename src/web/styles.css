@@ -1006,7 +1006,7 @@ button.link-button {
 
 .map {
   height: 72vh;
-  height: 72dvh;
+  height: 72svh;
   min-height: 320px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -1182,29 +1182,38 @@ button.link-button {
   box-shadow: 0 2px 12px rgb(0 0 0 / 0.3);
 }
 
+.map-sheet-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-left: 10px;
+}
+
+.map-sheet-head .map-sheet-title {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 0;
+}
+
 .map-sheet-body {
   min-height: 0;
-  padding: 8px;
+  padding: 0 8px 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .map-sheet-close {
-  position: absolute;
-  z-index: 1;
-  right: 4px;
-  top: 2px;
-  width: 36px;
+  flex: none;
+  width: 40px;
   height: 36px;
   border: 0;
-  border-radius: 50%;
-  background: var(--surface-2);
+  background: transparent;
   color: var(--muted);
   font-size: 20px;
 }
 
 .map-sheet-title {
-  margin: 2px 40px 6px 2px;
+  margin: 2px 2px 6px;
   font-size: 14px;
 }
 
@@ -1213,7 +1222,7 @@ button.link-button {
 }
 
 .map-sheet-venue > .muted {
-  margin: -4px 2px 6px;
+  margin: 0 2px 6px;
   font-size: 12px;
 }
 

@@ -58,6 +58,13 @@ export function isStyle(value: unknown): value is StyleSpecification {
   return v.version === 8 && Array.isArray(v.layers) && typeof v.sources === "object" && v.sources !== null;
 }
 
+/** 斜体の書体名を、同じ太さの標準の書体名に替える（太さの指定がなければ Regular） */
+function uprightFont(name: string): string {
+  if (!/\bItalic$/.test(name)) return name;
+  const base = name.replace(/\s*Italic$/, "");
+  return /\b(Thin|Light|Regular|Medium|SemiBold|Bold|ExtraBold|Black)$/.test(base) ? base : `${base} Regular`;
+}
+
 /**
  * 地名を日本語だけにする（元のスタイルはローマ字を併記する）。
  * 日本語に斜体はないので、斜体の指定も標準に替える。元のスタイルは変更しない。
@@ -74,7 +81,7 @@ export function localizeStyle(style: StyleSpecification): StyleSpecification {
       const font: unknown = layout["text-font"];
       if (Array.isArray(font)) {
         layout["text-font"] = font.map((f: unknown) =>
-          typeof f === "string" ? f.replace("Italic", "Regular") : f,
+          typeof f === "string" ? uprightFont(f) : f,
         ) as string[];
       }
       return { ...layer, layout };

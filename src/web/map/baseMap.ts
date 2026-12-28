@@ -43,7 +43,7 @@ export function createBaseMap(
   // 受け取り手がないと MapLibre が console.error に出す。背景の失敗は地図の利用を止めない
   map.on("error", (e) => console.warn("map", e.error));
 
-  const stop = background === "openfreemap" ? startOpenFreeMap(map) : () => {};
+  const stop = background === "openfreemap" ? startOpenFreeMap(map, document) : () => {};
   return {
     map,
     destroy: () => {

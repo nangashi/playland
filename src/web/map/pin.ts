@@ -1,6 +1,8 @@
 /** ピンの見た目の大きさ（px）。選択中は少し大きくする（styles.css の .venue-pin と合わせる） */
 export const PIN_SIZE = { width: 30, height: 38 } as const;
 export const SELECTED_PIN_SIZE = { width: 36, height: 46 } as const;
+/** ピンの押せる範囲（px）。styles.css の .venue-marker と合わせる */
+export const PIN_HIT_SIZE = { width: 40, height: 46 } as const;
 
 const PIN_SVG = `<svg viewBox="0 0 30 38" aria-hidden="true" focusable="false">
 <path d="M15 36.5C15 36.5 28 23.5 28 14.5A13 13 0 1 0 2 14.5C2 23.5 15 36.5 15 36.5Z" fill="currentColor" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>

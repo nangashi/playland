@@ -4,14 +4,16 @@ import type { ItemCard as ItemCardData, MapVenue } from "../../domain/api";
 import {
   chooseVisibleLabels,
   clusterScreenPoints,
+  limitPadding,
   worldPoint,
   worldPointToLngLat,
   type LabelCandidate,
+  type Padding,
   type ScreenRect,
 } from "../../domain/map";
 import { ItemCard } from "../components/ItemCard";
 import { createBaseMap } from "./baseMap";
-import { createClusterMarker, createVenueMarker, PIN_SIZE, SELECTED_PIN_SIZE, type VenueMarker } from "./pin";
+import { createClusterMarker, createVenueMarker, PIN_HIT_SIZE, PIN_SIZE, SELECTED_PIN_SIZE, type VenueMarker } from "./pin";
 
 interface Props {
   venues: MapVenue[];
@@ -21,11 +23,15 @@ interface Props {
   onHiddenChange: (itemId: string, hidden: boolean) => void;
 }
 
-/** 近すぎる別々の会場をまとめる半径（px） */
-const CLUSTER_RADIUS = 36;
-
 /** まとまりの丸の半径（px） */
 const CLUSTER_MARKER_RADIUS = 22;
+
+/** 近すぎる別々の会場をまとめる距離（px）。丸どうしが重ならないよう、丸の直径に合わせる */
+const CLUSTER_RADIUS = CLUSTER_MARKER_RADIUS * 2;
+
+/** 全体を収めるときの余白（px）。上は、出典の表示とピンの高さの分だけ広くする */
+const FIT_PADDING = { top: 100, right: 40, bottom: 40, left: 40 };
+const FIT_MAX_ZOOM = 13;
 
 /** 保存キー。v2: ズームの基準が変わった（Leaflet より 1 小さい）ので、以前の値は読まない */
 const storageKey = (key: string) => `playland.map.v2:${key}`;
@@ -87,7 +93,10 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
         saved
           ? { center: [saved.lng, saved.lat], zoom: saved.zoom }
           : venues.length > 0
-            ? { bounds: boundsOf(venues), fitBoundsOptions: { padding: 40, maxZoom: 13 } }
+            ? {
+                bounds: boundsOf(venues),
+                fitBoundsOptions: { padding: paddingIn(containerRef.current, FIT_PADDING), maxZoom: FIT_MAX_ZOOM },
+              }
             : {},
       );
     } catch (error) {
@@ -121,6 +130,35 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
     };
   }, [viewKey, selected]);
 
+  // 地図を出したまま検索条件が変わったとき：結果にない選択を外し、結果が 1 つも見えなければ全体が入るように動かす
+  const shownRef = useRef({ viewKey, venues });
+  useEffect(() => {
+    const shown = shownRef.current;
+    if (shown.viewKey === viewKey) {
+      // 同じ条件のまま（保存などでの更新）は動かさない
+      shownRef.current = { viewKey, venues };
+      return;
+    }
+    // 条件だけ先に変わり、結果は次の描画で届く。届くまで待つ
+    if (shown.venues === venues) return;
+    shownRef.current = { viewKey, venues };
+    const remaining = selected.filter((id) => venueById.has(id));
+    if (remaining.length !== selected.length) setSelected(remaining);
+    const map = mapRef.current;
+    if (!map || venues.length === 0) return;
+    const container = map.getContainer();
+    const visible = venues.some((v) => {
+      const p = map.project(lngLatOf(v));
+      return p.x >= 0 && p.x <= container.clientWidth && p.y >= 0 && p.y <= container.clientHeight;
+    });
+    if (visible) return;
+    const sheetHeight = remaining.length > 0 ? (sheetRef.current?.offsetHeight ?? 0) : 0;
+    map.fitBounds(boundsOf(venues), {
+      padding: paddingIn(container, { ...FIT_PADDING, bottom: FIT_PADDING.bottom + sheetHeight }),
+      maxZoom: FIT_MAX_ZOOM,
+    });
+  }, [viewKey, venues, venueById, selected]);
+
   // マーカーの描画（ズームが変わるたびに近接をまとめ直す）
   useEffect(() => {
     const map = mapRef.current;
@@ -131,7 +169,7 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
       id: v.place.id,
       ...worldPoint(v.place.longitude, v.place.latitude, zoom),
     }));
-    for (const cluster of clusterScreenPoints(points, CLUSTER_RADIUS)) {
+    for (const cluster of clusterScreenPoints(points, CLUSTER_RADIUS, PIN_HIT_SIZE)) {
       const members = cluster.ids.map((id) => venueById.get(id)!).filter(Boolean);
       if (members.length === 1) {
         const v = members[0]!;
@@ -154,9 +192,14 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
           }
           // カードが出ているときは、カードに隠れない範囲に収める
           const bottom = 60 + (sheetRef.current?.offsetHeight ?? 0);
-          map.fitBounds(boundsOf(members), {
-            padding: { top: 60, right: 60, bottom, left: 60 },
-            maxZoom: map.getMaxZoom(),
+          const padding = paddingIn(map.getContainer(), { top: 60, right: 60, bottom, left: 60 });
+          const bounds = boundsOf(members);
+          // 地図が低いと、全体を収めるズームが今より小さくなることがある。押したら必ず 1 段は拡大する
+          const fit = map.cameraForBounds(bounds, { padding })?.zoom ?? 0;
+          map.easeTo({
+            center: bounds.getCenter(),
+            zoom: Math.min(map.getMaxZoom(), Math.max(fit, map.getZoom() + 1)),
+            offset: [(padding.left - padding.right) / 2, (padding.top - padding.bottom) / 2],
           });
         });
         clustersRef.current.push(center);
@@ -237,16 +280,21 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
       <div ref={containerRef} className="map" role="region" aria-label="地図" />
       {selectedVenues.length > 0 && (
         <section ref={sheetRef} className="map-sheet" aria-label="選んだ場所">
-          <button type="button" className="map-sheet-close" onClick={() => setSelected([])} aria-label="閉じる">
-            ×
-          </button>
+          {/* 見出しと閉じるボタンはスクロールしない（候補の保存・興味なしボタンに重ならないように） */}
+          <div className="map-sheet-head">
+            {selectedVenues.length === 1 ? (
+              <VenueTitle venue={selectedVenues[0]!} />
+            ) : (
+              <h2 className="map-sheet-title">{selectedVenues.length} か所</h2>
+            )}
+            <button type="button" className="map-sheet-close" onClick={() => setSelected([])} aria-label="閉じる">
+              ×
+            </button>
+          </div>
           <div key={selected.join(",")} className="map-sheet-body">
             {selectedVenues.map((v) => (
               <div key={v.place.id} className="map-sheet-venue">
-                <h2 className="map-sheet-title">
-                  {v.place.name}
-                  {v.items.length > 1 && <span className="muted">（{v.items.length}件）</span>}
-                </h2>
+                {selectedVenues.length > 1 && <VenueTitle venue={v} />}
                 {v.place.position_accuracy === "approximate" && (
                   <p className="muted">地図上の位置はおおよそです</p>
                 )}
@@ -262,6 +310,19 @@ export function MapView({ venues, viewKey, onSavedChange, onHiddenChange }: Prop
       )}
     </div>
   );
+}
+
+function VenueTitle({ venue }: { venue: MapVenue }) {
+  return (
+    <h2 className="map-sheet-title">
+      {venue.place.name}
+      {venue.items.length > 1 && <span className="muted">（{venue.items.length}件）</span>}
+    </h2>
+  );
+}
+
+function paddingIn(container: HTMLElement, padding: Padding): Padding {
+  return limitPadding(padding, container.clientWidth, container.clientHeight);
 }
 
 function lngLatOf(v: MapVenue): [number, number] {

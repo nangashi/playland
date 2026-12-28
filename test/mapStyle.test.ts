@@ -1,6 +1,6 @@
 import type { Map as MapLibreMap, StyleSpecification } from "maplibre-gl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_TILE_FAILURES, startOpenFreeMap, STYLE_TIMEOUT_MS, TILE_RETRY_MS } from "../src/web/map/background";
+import { LOAD_TIMEOUT_MS, MAX_TILE_FAILURES, startOpenFreeMap, TILE_RETRY_MS } from "../src/web/map/background";
 import { GSI_STYLE, isStyle, localizeStyle } from "../src/web/map/tiles";
 
 const STYLE: StyleSpecification = {
@@ -45,6 +45,21 @@ describe("localizeStyle", () => {
     expect(STYLE).toEqual(before);
   });
 
+  it("斜体をやめても太さは保つ", () => {
+    const fontOf = (name: string) =>
+      localizeStyle({
+        version: 8,
+        sources: {},
+        layers: [{ id: "a", type: "symbol", source: "s", layout: { "text-font": [name] } }],
+      }).layers[0];
+    const cases = [
+      ["Noto Sans Bold Italic", "Noto Sans Bold"],
+      ["Noto Sans Italic", "Noto Sans Regular"],
+      ["Noto Sans Bold", "Noto Sans Bold"],
+    ] as const;
+    for (const [from, to] of cases) expect(fontOf(from)).toMatchObject({ layout: { "text-font": [to] } });
+  });
+
   it("スタイルでないものを見分ける", () => {
     expect(isStyle(STYLE)).toBe(true);
     for (const v of [null, "x", {}, { version: 8, layers: [] }]) expect(isStyle(v)).toBe(false);
@@ -56,6 +71,9 @@ class FakeMap {
   handlers = new Map<string, Set<(e: unknown) => void>>();
   styles: StyleSpecification[] = [];
   setUrl = vi.fn();
+  /** 読めたタイルに中身があるか */
+  features: unknown[] = [];
+  style: object | undefined = {};
   on(type: string, fn: (e: unknown) => void) {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
     this.handlers.get(type)!.add(fn);
@@ -69,19 +87,46 @@ class FakeMap {
   setStyle(style: StyleSpecification) {
     this.styles.push(style);
   }
+  getStyle() {
+    return this.style;
+  }
+  querySourceFeatures() {
+    if (!this.style) throw new Error("no style");
+    return this.features;
+  }
   getSource() {
+    if (!this.style) throw new Error("no style");
     return { setUrl: this.setUrl };
+  }
+}
+
+/** 画面の表・裏の切り替え */
+class FakePage {
+  hidden = false;
+  listeners = new Set<() => void>();
+  addEventListener(_type: string, fn: () => void) {
+    this.listeners.add(fn);
+  }
+  removeEventListener(_type: string, fn: () => void) {
+    this.listeners.delete(fn);
+  }
+  setHidden(hidden: boolean) {
+    this.hidden = hidden;
+    for (const fn of [...this.listeners]) fn();
   }
 }
 
 describe("startOpenFreeMap", () => {
   const tileError = { error: new Error("tile"), sourceId: "openmaptiles", tile: {} };
+  const tileData = { sourceId: "openmaptiles", tile: {} };
   let map: FakeMap;
-  const start = () => startOpenFreeMap(map as unknown as MapLibreMap);
+  let page: FakePage;
+  const start = () => startOpenFreeMap(map as unknown as MapLibreMap, page);
   const flush = () => vi.advanceTimersByTimeAsync(0);
 
   beforeEach(() => {
     map = new FakeMap();
+    page = new FakePage();
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(STYLE)));
@@ -97,7 +142,9 @@ describe("startOpenFreeMap", () => {
     await flush();
     expect(map.styles).toEqual([localizeStyle(STYLE)]);
     map.fire("style.load");
-    map.fire("sourcedata", { sourceId: "openmaptiles", tile: {} });
+    map.features = [{}];
+    map.fire("sourcedata", tileData);
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS * 2);
     for (let i = 0; i < 5; i++) {
       map.fire("error", tileError);
       await vi.advanceTimersByTimeAsync(TILE_RETRY_MS);
@@ -121,7 +168,7 @@ describe("startOpenFreeMap", () => {
       ),
     );
     start();
-    await vi.advanceTimersByTimeAsync(STYLE_TIMEOUT_MS - 1);
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
     expect(map.styles).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
     expect(map.styles).toEqual([GSI_STYLE]);
@@ -153,16 +200,96 @@ describe("startOpenFreeMap", () => {
     start();
     await flush();
     map.fire("style.load");
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 3; i++) {
       map.fire("error", { error: new Error("sprite") });
       await vi.advanceTimersByTimeAsync(TILE_RETRY_MS);
     }
     expect(map.styles).toHaveLength(1);
   });
 
+  it("ベクタータイルのないスタイルや、JSON でない応答ではすぐ切り替える", async () => {
+    for (const body of [JSON.stringify({ ...STYLE, sources: {}, layers: [] }), "<html>"]) {
+      map = new FakeMap();
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+      start();
+      await flush();
+      expect(map.styles).toEqual([GSI_STYLE]);
+    }
+  });
+
+  it("スタイルの後、タイルが応答もエラーも返さなければ時間切れで切り替える", async () => {
+    start();
+    await flush();
+    map.fire("style.load");
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
+    expect(map.styles).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(map.styles.at(-1)).toBe(GSI_STYLE);
+  });
+
+  it("404 のタイル（中身のない読み込み済み）は読めたと数えない", async () => {
+    start();
+    await flush();
+    map.fire("style.load");
+    map.fire("sourcedata", tileData);
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS);
+    expect(map.styles.at(-1)).toBe(GSI_STYLE);
+  });
+
+  it("裏に回っている間は時間を数えず、表に戻ってから数え直す", async () => {
+    start();
+    await flush();
+    map.fire("style.load");
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - 1);
+    page.setHidden(true);
+    for (let i = 0; i < 5; i++) {
+      map.fire("error", tileError);
+      await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS);
+    }
+    expect(map.styles).toHaveLength(1);
+    page.setHidden(false);
+    await vi.advanceTimersByTimeAsync(TILE_RETRY_MS);
+    expect(map.setUrl).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS - TILE_RETRY_MS - 1);
+    expect(map.styles).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(map.styles.at(-1)).toBe(GSI_STYLE);
+  });
+
+  it("getStyle がない間の読み直しは何もせず、時間切れで切り替える", async () => {
+    start();
+    await flush();
+    map.fire("style.load");
+    map.fire("error", tileError);
+    map.style = undefined;
+    map.fire("sourcedata", tileData);
+    await vi.advanceTimersByTimeAsync(TILE_RETRY_MS);
+    expect(map.setUrl).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS);
+    expect(map.styles.at(-1)).toBe(GSI_STYLE);
+  });
+
+  it("描画環境が失われている間に決まったスタイルは、復帰してから入れる", async () => {
+    start();
+    map.fire("webglcontextlost");
+    await flush();
+    expect(map.styles).toEqual([]);
+    map.fire("webglcontextrestored");
+    expect(map.styles).toEqual([localizeStyle(STYLE)]);
+
+    map = new FakeMap();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 503 })));
+    start();
+    map.fire("webglcontextlost");
+    await flush();
+    expect(map.styles).toEqual([]);
+    map.fire("webglcontextrestored");
+    expect(map.styles).toEqual([GSI_STYLE]);
+  });
+
   it("後片付けの後は地図に触らない", async () => {
     start()();
-    await vi.advanceTimersByTimeAsync(STYLE_TIMEOUT_MS * 2);
+    await vi.advanceTimersByTimeAsync(LOAD_TIMEOUT_MS * 2);
     expect(map.styles).toEqual([]);
 
     const stop = start();

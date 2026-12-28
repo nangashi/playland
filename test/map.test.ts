@@ -5,6 +5,7 @@ import {
   buildVenueGroups,
   chooseVisibleLabels,
   clusterScreenPoints,
+  limitPadding,
   worldPoint,
   worldPointToLngLat,
   type LabelCandidate,
@@ -64,6 +65,70 @@ describe("clusterScreenPoints", () => {
       40,
     );
     expect(r.map((c) => c.ids)).toEqual([["a", "b"], ["c"]]);
+  });
+
+  it("中心がずれて近づいたまとまりどうしもまとめ、重なる組を残さない", () => {
+    // b を加えると a の中心が 20 に寄り、離れていた c（60）との距離が 40 になる
+    const r = clusterScreenPoints(
+      [
+        { id: "a", x: 0, y: 0 },
+        { id: "c", x: 60, y: 0 },
+        { id: "b", x: 40, y: 0 },
+      ],
+      44,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]!.ids.sort()).toEqual(["a", "b", "c"]);
+    expect(r[0]!.x).toBeCloseTo(100 / 3);
+
+    // 散らばった点でも、残った中心どうしは必ず radius より離れ、点は 1 つも失われない
+    const points = Array.from({ length: 200 }, (_, i) => ({ id: `p${i}`, x: (i * 97) % 390, y: (i * 61) % 600 }));
+    const many = clusterScreenPoints(points, 44, { width: 40, height: 46 });
+    for (const [i, a] of many.entries()) {
+      for (const b of many.slice(i + 1)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(44);
+    }
+    expect(many.flatMap((c) => c.ids).sort()).toEqual(points.map((p) => p.id).sort());
+  });
+
+  it("近い組から先にまとめる", () => {
+    // 1 回目の後の中心は x が 34、y が 75、z が 105。先に y と z をまとめると中心が 85 になり、x からは離れる
+    const r = clusterScreenPoints(
+      [
+        { id: "x1", x: 0, y: 0 },
+        { id: "y1", x: 60, y: 0 },
+        { id: "z", x: 105, y: 0 },
+        { id: "x2", x: 42, y: 0 },
+        { id: "x3", x: 60, y: 0 },
+        { id: "y2", x: 90, y: 0 },
+      ],
+      44,
+    );
+    expect(r.map((c) => c.ids.sort())).toEqual([
+      ["x1", "x2", "x3"],
+      ["y1", "y2", "z"],
+    ]);
+  });
+
+  it("上に伸びるピンがまとまりの中心を覆うなら、radius より離れていてもまとめる", () => {
+    const cluster = [
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 0, y: 0 },
+    ];
+    const pin = { width: 40, height: 46 };
+    const below = [...cluster, { id: "p", x: 10, y: 45 }];
+    expect(clusterScreenPoints(below, 44)).toHaveLength(2);
+    expect(clusterScreenPoints(below, 44, pin)).toHaveLength(1);
+    // 上にあるピンは中心を覆わない
+    expect(clusterScreenPoints([...cluster, { id: "p", x: 10, y: -45 }], 44, pin)).toHaveLength(2);
+  });
+});
+
+describe("limitPadding", () => {
+  const padding = { top: 60, right: 60, bottom: 240, left: 60 };
+
+  it("収まるときはそのまま、地図が低いときは縦だけ比率を保って縮める", () => {
+    expect(limitPadding(padding, 390, 600)).toEqual(padding);
+    expect(limitPadding(padding, 390, 320)).toEqual({ top: 48, right: 60, bottom: 192, left: 60 });
   });
 });
 

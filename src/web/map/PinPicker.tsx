@@ -28,7 +28,7 @@ export default function PinPicker({ latitude, longitude, background, onChange }:
   const markerRef = useRef<Marker | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -36,10 +36,8 @@ export default function PinPicker({ latitude, longitude, background, onChange }:
     let base: ReturnType<typeof createBaseMap>;
     try {
       base = createBaseMap(containerRef.current, background, position ? { center: position, zoom: 15 } : {});
-    } catch (e) {
-      // WebGL が使えないなど。編集画面のほかの項目は使えるようにする
-      console.error("map failed", e);
-      setFailed(true);
+    } catch (error) {
+      setFailure({ error });
       return;
     }
     const { map, destroy } = base;
@@ -51,6 +49,7 @@ export default function PinPicker({ latitude, longitude, background, onChange }:
     });
     mapRef.current = map;
     return () => {
+      markerRef.current?.remove();
       destroy();
       mapRef.current = null;
       markerRef.current = null;
@@ -84,7 +83,8 @@ export default function PinPicker({ latitude, longitude, background, onChange }:
     }
   }, [latitude, longitude]);
 
-  if (failed) return <p className="notice">地図を表示できません。緯度・経度を数字で入力してください</p>;
+  // WebGL が使えないなど。描画中に投げ直して PinPickerField の案内に渡す
+  if (failure) throw failure.error;
 
   return (
     <div className="pin-picker">

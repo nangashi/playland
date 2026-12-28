@@ -63,23 +63,72 @@ export interface PointCluster {
 
 /**
  * 画面上で近すぎるマーカー（別々の会場）をまとめる。同じ会場の束ねとは別の処理。
- * 入力順に、既存のまとまりの中心から radius 以内なら加え、なければ新しいまとまりにする。
+ * 1. 入力順に、既存のまとまりの中心から radius 以内なら加え、なければ新しいまとまりにする
+ * 2. 加えるうちに中心がずれて近づいたものを、近い組から、重なる組がなくなるまでまとめる
+ * pin（ピンの大きさ）を渡すと、1 か所だけのピン（位置の上に伸びる）が、まとまりの中心を覆う組もまとめる。
  */
-export function clusterScreenPoints(points: readonly ScreenPoint[], radius: number): PointCluster[] {
-  const clusters: (PointCluster & { sx: number; sy: number })[] = [];
+export function clusterScreenPoints(
+  points: readonly ScreenPoint[],
+  radius: number,
+  pin?: { width: number; height: number },
+): PointCluster[] {
+  const clusters: PointCluster[] = [];
+  const merge = (target: PointCluster, other: PointCluster) => {
+    const n = target.ids.length;
+    const m = other.ids.length;
+    target.x = (target.x * n + other.x * m) / (n + m);
+    target.y = (target.y * n + other.y * m) / (n + m);
+    target.ids.push(...other.ids);
+  };
   for (const p of points) {
+    const single = { ids: [p.id], x: p.x, y: p.y };
     const hit = clusters.find((c) => Math.hypot(c.x - p.x, c.y - p.y) <= radius);
-    if (hit) {
-      hit.ids.push(p.id);
-      hit.sx += p.x;
-      hit.sy += p.y;
-      hit.x = hit.sx / hit.ids.length;
-      hit.y = hit.sy / hit.ids.length;
-    } else {
-      clusters.push({ ids: [p.id], x: p.x, y: p.y, sx: p.x, sy: p.y });
-    }
+    if (hit) merge(hit, single);
+    else clusters.push(single);
   }
-  return clusters.map(({ ids, x, y }) => ({ ids, x, y }));
+
+  /** 1 か所だけのピン a が、まとまり b の中心を覆うか */
+  const covers = (a: PointCluster, b: PointCluster) =>
+    pin !== undefined &&
+    a.ids.length === 1 &&
+    b.ids.length > 1 &&
+    Math.abs(a.x - b.x) <= pin.width / 2 &&
+    b.y <= a.y &&
+    b.y >= a.y - pin.height;
+  for (;;) {
+    let nearest: { i: number; j: number; distance: number } | null = null;
+    for (let i = 0; i < clusters.length; i++) {
+      for (let j = i + 1; j < clusters.length; j++) {
+        const a = clusters[i]!;
+        const b = clusters[j]!;
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        if (nearest && distance >= nearest.distance) continue;
+        if (distance <= radius || covers(a, b) || covers(b, a)) nearest = { i, j, distance };
+      }
+    }
+    if (!nearest) return clusters;
+    merge(clusters[nearest.i]!, clusters[nearest.j]!);
+    clusters.splice(nearest.j, 1);
+  }
+}
+
+export interface Padding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/** 余白が地図を使い切らないように、縦・横それぞれ合計が 3/4 を超えるときは比率を保って縮める */
+export function limitPadding(padding: Padding, width: number, height: number): Padding {
+  const scaleX = Math.min(1, (width * 0.75) / Math.max(1, padding.left + padding.right));
+  const scaleY = Math.min(1, (height * 0.75) / Math.max(1, padding.top + padding.bottom));
+  return {
+    top: padding.top * scaleY,
+    right: padding.right * scaleX,
+    bottom: padding.bottom * scaleY,
+    left: padding.left * scaleX,
+  };
 }
 
 /**
