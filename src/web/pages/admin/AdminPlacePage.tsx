@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-router";
 import type { PlacePatchInput, TransportPatchInput } from "../../../domain/admin";
@@ -15,9 +15,8 @@ import {
   type TransportMode,
 } from "../../../domain/model";
 import { fetchAdminPlace, patchPlace, patchTransport } from "../../api";
+import { PinPicker } from "../../map/PinPickerField";
 import { AdminFrame, numberField, numberOrNull, requireParentSession, NOT_CHOSEN, SaveMessage, useSave, useUnsavedGuard } from "./common";
-
-const PinPicker = lazy(() => import("../../map/PinPicker"));
 
 export async function adminPlaceLoader(args: LoaderFunctionArgs) {
   await requireParentSession(args);
@@ -127,19 +126,17 @@ function PlaceForm({ data, form, busy, onDirty }: FormProps) {
           <input value={place.address_text ?? ""} onChange={(e) => set("address_text", e.target.value)} />
         </label>
         <p className="hint">座標は、取得元が確かな値か、地図で確認した値だけを入れてください。推測で埋めません。</p>
-        <Suspense fallback={<div className="map map-small map-loading">地図を読み込んでいます…</div>}>
-          <PinPicker
-            latitude={numberOrNull(lat)}
-            longitude={numberOrNull(lng)}
-            fallbackCenter={data.origin}
-            onChange={(la, lo) => {
-              setLat(String(la));
-              setLng(String(lo));
-              // 地図で確認して置いた位置は「正確な地点」を初期値にする（親が変更できる）
-              set("position_accuracy", "exact");
-            }}
-          />
-        </Suspense>
+        <PinPicker
+          latitude={numberOrNull(lat)}
+          longitude={numberOrNull(lng)}
+          background="openfreemap"
+          onChange={(la, lo) => {
+            setLat(String(la));
+            setLng(String(lo));
+            // 地図で確認して置いた位置は「正確な地点」を初期値にする（親が変更できる）
+            set("position_accuracy", "exact");
+          }}
+        />
         <div className="inline-fields">
           <label>
             緯度

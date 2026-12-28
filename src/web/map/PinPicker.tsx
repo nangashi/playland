@@ -1,42 +1,56 @@
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
-import { useEffect, useRef } from "react";
-import { BASE_TILES, FALLBACK_VIEW } from "./tiles";
+import { Marker, type Map as MapLibreMap } from "maplibre-gl";
+import { useEffect, useRef, useState } from "react";
+import { createBaseMap } from "./baseMap";
+import { createPin } from "./pin";
+import type { BackgroundKind } from "./tiles";
 
 interface Props {
   latitude: number | null;
   longitude: number | null;
-  /** 位置がまだないときの初期表示 */
-  fallbackCenter: { latitude: number; longitude: number } | null;
+  /** 背景の地図。自宅の位置を扱う画面では必ず gsi を使う */
+  background: BackgroundKind;
   onChange: (latitude: number, longitude: number) => void;
 }
 
 const round = (v: number) => Math.round(v * 1e6) / 1e6;
 
+/** 入力途中の範囲外の数字は、位置なしとして扱う（MapLibre は範囲外の緯度で例外を投げる） */
+function toLngLat(latitude: number | null, longitude: number | null): [number, number] | null {
+  if (latitude === null || longitude === null) return null;
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return [longitude, latitude];
+}
+
 /** 親が地図を押す・ピンを動かして位置を直す（推測値ではなく、親が確認した位置として保存する） */
-export default function PinPicker({ latitude, longitude, fallbackCenter, onChange }: Props) {
+export default function PinPicker({ latitude, longitude, background, onChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markerRef = useRef<L.Marker | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const markerRef = useRef<Marker | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const map = L.map(containerRef.current, { minZoom: BASE_TILES.minZoom, maxZoom: BASE_TILES.maxZoom });
-    L.tileLayer(BASE_TILES.url, {
-      attribution: BASE_TILES.attribution,
-      minZoom: BASE_TILES.minZoom,
-      maxZoom: BASE_TILES.maxZoom,
-      referrerPolicy: "no-referrer",
-    }).addTo(map);
-    if (latitude !== null && longitude !== null) map.setView([latitude, longitude], 16);
-    else if (fallbackCenter) map.setView([fallbackCenter.latitude, fallbackCenter.longitude], 13);
-    else map.setView(FALLBACK_VIEW.center, FALLBACK_VIEW.zoom);
-    map.on("click", (e: L.LeafletMouseEvent) => onChangeRef.current(round(e.latlng.lat), round(e.latlng.lng)));
+    const position = toLngLat(latitude, longitude);
+    let base: ReturnType<typeof createBaseMap>;
+    try {
+      base = createBaseMap(containerRef.current, background, position ? { center: position, zoom: 15 } : {});
+    } catch (error) {
+      setFailure({ error });
+      return;
+    }
+    const { map, destroy } = base;
+    map.on("click", (e) => {
+      // ピンを押しただけでは動かさない（ピンの上のクリックも地図に届く）
+      if (markerRef.current?.getElement().contains(e.originalEvent.target as Node)) return;
+      const p = e.lngLat.wrap();
+      onChangeRef.current(round(p.lat), round(p.lng));
+    });
     mapRef.current = map;
     return () => {
-      map.remove();
+      markerRef.current?.remove();
+      destroy();
       mapRef.current = null;
       markerRef.current = null;
     };
@@ -47,30 +61,30 @@ export default function PinPicker({ latitude, longitude, fallbackCenter, onChang
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (latitude === null || longitude === null) {
+    const position = toLngLat(latitude, longitude);
+    if (!position) {
       markerRef.current?.remove();
       markerRef.current = null;
       return;
     }
     if (!markerRef.current) {
-      const marker = L.marker([latitude, longitude], {
-        draggable: true,
-        icon: L.divIcon({
-          className: "",
-          html: `<div class="venue-marker is-selected"><span class="venue-pin"></span></div>`,
-          iconSize: [40, 40],
-          iconAnchor: [20, 40],
-        }),
-      }).addTo(map);
+      const element = document.createElement("div");
+      element.className = "venue-marker is-selected";
+      element.setAttribute("aria-label", "選んだ位置");
+      element.append(createPin());
+      const marker = new Marker({ element, anchor: "bottom", draggable: true }).setLngLat(position).addTo(map);
       marker.on("dragend", () => {
-        const p = marker.getLatLng();
+        const p = marker.getLngLat().wrap();
         onChangeRef.current(round(p.lat), round(p.lng));
       });
       markerRef.current = marker;
     } else {
-      markerRef.current.setLatLng([latitude, longitude]);
+      markerRef.current.setLngLat(position);
     }
   }, [latitude, longitude]);
+
+  // WebGL が使えないなど。描画中に投げ直して PinPickerField の案内に渡す
+  if (failure) throw failure.error;
 
   return (
     <div className="pin-picker">
