@@ -1,7 +1,14 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ItemListResponse, MapItemsResponse } from "../src/domain/api";
-import { buildVenueGroups, clusterScreenPoints } from "../src/domain/map";
+import {
+  buildVenueGroups,
+  chooseVisibleLabels,
+  clusterScreenPoints,
+  worldPoint,
+  worldPointToLngLat,
+  type LabelCandidate,
+} from "../src/domain/map";
 import { makeItem } from "./factories";
 import { get, parentLogin, seed, sendJson } from "./helpers";
 
@@ -57,6 +64,46 @@ describe("clusterScreenPoints", () => {
       40,
     );
     expect(r.map((c) => c.ids)).toEqual([["a", "b"], ["c"]]);
+  });
+});
+
+describe("worldPoint", () => {
+  it("ズーム 0 で全体が 512px になり、元の経度・緯度に戻せる", () => {
+    const origin = worldPoint(0, 0, 0);
+    expect(origin.x).toBeCloseTo(256);
+    expect(origin.y).toBeCloseTo(256);
+    const p = worldPoint(139.7, 35.6, 12.5);
+    const [lng, lat] = worldPointToLngLat(p.x, p.y, 12.5);
+    expect(lng).toBeCloseTo(139.7, 8);
+    expect(lat).toBeCloseTo(35.6, 8);
+  });
+});
+
+describe("chooseVisibleLabels", () => {
+  /** 先端が (x, y) のピンと、その下の幅 100・高さ 16 の名前 */
+  const at = (id: string, x: number, y: number, selected = false): LabelCandidate => ({
+    id,
+    pin: { left: x - 15, right: x + 15, top: y - 38, bottom: y },
+    label: { left: x - 50, right: x + 50, top: y, bottom: y + 16 },
+    selected,
+  });
+  const ids = (...args: Parameters<typeof chooseVisibleLabels>) => [...chooseVisibleLabels(...args)].sort();
+
+  it("重ならない名前はすべて出す（端が接するだけなら重なりではない）", () => {
+    expect(ids([at("a", 0, 0), at("b", 100, 0)])).toEqual(["a", "b"]);
+  });
+
+  it("名前どうしが重なるときは先のものだけ、選択中があればそちらを出す", () => {
+    expect(ids([at("a", 0, 0), at("b", 80, 0)])).toEqual(["a"]);
+    expect(ids([at("a", 0, 0), at("b", 80, 0, true)])).toEqual(["b"]);
+  });
+
+  it("ほかのピンやまとまりに重なる名前は隠すが、選択中の名前は出す", () => {
+    // b のピンが a の名前に重なる
+    expect(ids([at("a", 0, 0), at("b", 40, 45)])).toEqual(["b"]);
+    expect(ids([at("a", 0, 0, true), at("b", 40, 45)])).toEqual(["a", "b"]);
+    const cluster = { left: 20, right: 64, top: 0, bottom: 44 };
+    expect(ids([at("a", 0, 0)], [cluster])).toEqual([]);
   });
 });
 

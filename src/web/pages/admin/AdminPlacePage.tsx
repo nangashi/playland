@@ -78,7 +78,7 @@ function PlaceForm({ data, save, reload }: { data: AdminPlaceResponse; save: Ret
           <PinPicker
             latitude={numberOrNull(lat)}
             longitude={numberOrNull(lng)}
-            fallbackCenter={data.origin}
+            background="openfreemap"
             onChange={(la, lo) => {
               setLat(String(la));
               setLng(String(lo));

@@ -82,7 +82,9 @@ function SettingsForm({
           <PinPicker
             latitude={numberOrNull(lat)}
             longitude={numberOrNull(lng)}
-            fallbackCenter={null}
+            // 自宅周辺のタイルの取得先に、おおよその自宅の場所が伝わる。新しい相手（OpenFreeMap）には
+            // 伝えないよう、ここでは必ず地理院の地図だけを使う
+            background="gsi"
             onChange={(la, lo) => {
               setLat(String(la));
               setLng(String(lo));

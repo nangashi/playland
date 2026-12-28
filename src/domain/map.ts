@@ -81,3 +81,66 @@ export function clusterScreenPoints(points: readonly ScreenPoint[], radius: numb
   }
   return clusters.map(({ ids, x, y }) => ({ ids, x, y }));
 }
+
+/**
+ * 経度・緯度を、地図全体の左上を原点にした px に直す（ウェブメルカトル、ズーム 0 で全体が 512px）。
+ * 画面の位置と違い、地図を動かしても値が変わらないので、まとまりの分け方が移動で変わらない。
+ */
+export function worldPoint(longitude: number, latitude: number, zoom: number): { x: number; y: number } {
+  const size = 512 * 2 ** zoom;
+  const sin = Math.sin((latitude * Math.PI) / 180);
+  return {
+    x: ((longitude + 180) / 360) * size,
+    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * size,
+  };
+}
+
+/** worldPoint の逆（[経度, 緯度]） */
+export function worldPointToLngLat(x: number, y: number, zoom: number): [number, number] {
+  const size = 512 * 2 ** zoom;
+  return [(x / size) * 360 - 180, (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / size))) * 180) / Math.PI];
+}
+
+/** 画面上の四角（px） */
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+export interface LabelCandidate {
+  id: string;
+  /** ピンそのものの範囲 */
+  pin: ScreenRect;
+  /** 名前を出すときの範囲 */
+  label: ScreenRect;
+  selected: boolean;
+}
+
+function overlaps(a: ScreenRect, b: ScreenRect): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
+
+/**
+ * ピンの下に名前を出す場所を選ぶ。名前どうし、名前とほかのピン（obstacles はまとまりなど）が重なるなら出さない。
+ * 選択中の名前を先に決め、ほかのピンに重なっても出す（選んだ場所の名前が消えないように）。残りは入力順。
+ */
+export function chooseVisibleLabels(
+  candidates: readonly LabelCandidate[],
+  obstacles: readonly ScreenRect[] = [],
+): Set<string> {
+  const visible = new Set<string>();
+  const placed: ScreenRect[] = [];
+  const ordered = [...candidates.filter((c) => c.selected), ...candidates.filter((c) => !c.selected)];
+  for (const c of ordered) {
+    if (placed.some((r) => overlaps(r, c.label))) continue;
+    if (!c.selected) {
+      if (obstacles.some((r) => overlaps(r, c.label))) continue;
+      if (candidates.some((other) => other.id !== c.id && overlaps(other.pin, c.label))) continue;
+    }
+    visible.add(c.id);
+    placed.push(c.label);
+  }
+  return visible;
+}

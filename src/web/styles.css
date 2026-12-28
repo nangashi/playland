@@ -1005,7 +1005,8 @@ button.link-button {
 }
 
 .map {
-  height: 65vh;
+  height: 72vh;
+  height: 72dvh;
   min-height: 320px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -1025,46 +1026,75 @@ button.link-button {
   color: var(--muted);
 }
 
-.leaflet-container {
+/* MapLibre の既定の書体指定より優先する */
+.map.maplibregl-map {
   font: inherit;
 }
 
-.venue-marker {
-  position: relative;
-  width: 32px;
-  height: 36px;
+/* 出典が右上の拡大・縮小ボタンに重ならないようにする */
+.map .maplibregl-ctrl-top-left {
+  max-width: calc(100% - 50px);
 }
 
+.map .maplibregl-ctrl-attrib {
+  font-size: 11px;
+}
+
+/* 背景地図は常に明るいので、ピンの色はダークモードでも変えない。
+   位置（position・transform）は MapLibre が付けるので、ここでは指定しない */
+.venue-marker {
+  width: 40px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0f6e66;
+  cursor: pointer;
+}
+
+.venue-marker:hover {
+  z-index: 1;
+}
+
+.venue-marker.is-selected {
+  z-index: 1;
+  color: #c77700;
+}
+
+.venue-marker:focus-visible,
+.cluster-marker:focus-visible {
+  z-index: 1;
+  outline: 3px solid #1f2328;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* 大きさは map/pin.ts の PIN_SIZE・SELECTED_PIN_SIZE と合わせる */
 .venue-pin {
   position: absolute;
-  left: 6px;
-  top: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  background: var(--accent);
-  border: 2px solid #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
-}
-
-.venue-marker.is-approx .venue-pin {
-  background: #fff;
-  border: 2px dashed var(--accent);
+  left: 50%;
+  bottom: 0;
+  width: 30px;
+  height: 38px;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4));
 }
 
 .venue-marker.is-selected .venue-pin {
-  background: var(--save);
-  width: 24px;
-  height: 24px;
-  left: 4px;
-  top: 0;
+  width: 36px;
+  height: 46px;
+}
+
+.venue-pin svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .venue-count {
   position: absolute;
-  right: -6px;
-  top: -6px;
+  right: -4px;
+  top: 0;
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
@@ -1079,53 +1109,96 @@ button.link-button {
 
 .venue-star {
   position: absolute;
-  left: -6px;
-  top: -8px;
-  color: var(--save);
+  left: -4px;
+  top: -2px;
+  color: #c77700;
   font-size: 15px;
-  text-shadow: 0 0 2px #fff;
+  line-height: 1.2;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff;
+}
+
+.venue-label {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  display: -webkit-box;
+  width: max-content;
+  max-width: 110px;
+  padding: 1px 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  transform: translateX(-50%);
+  color: #1f2328;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-shadow:
+    1px 0 #fff, -1px 0 #fff, 0 1px #fff, 0 -1px #fff,
+    1px 1px #fff, -1px 1px #fff, 1px -1px #fff, -1px -1px #fff,
+    0 0 3px #fff;
+}
+
+/* 大きさを測れるように、display ではなく visibility で隠す */
+.venue-label.is-hidden {
+  visibility: hidden;
 }
 
 .cluster-marker {
   width: 44px;
   height: 44px;
+  padding: 0;
+  border: 3px solid #fff;
   border-radius: 50%;
-  border: 2px dashed var(--accent);
-  background: #fff;
-  color: #1f2328;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  line-height: 1;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
-}
-
-.cluster-marker span {
-  font-size: 15px;
+  background: #0f6e66;
+  color: #fff;
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
 }
 
-.cluster-marker small {
-  font-size: 10px;
+.cluster-marker:focus-visible {
+  border-radius: 50%;
 }
 
+/* 選んだ場所のカード。地図の下端に重ね、高いときは中だけをスクロールする */
 .map-sheet {
-  position: relative;
-  margin-top: 8px;
-  padding: 8px;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  max-height: 55%;
+  overflow: hidden;
   border-radius: var(--radius);
   background: var(--surface-2);
   border: 1px solid var(--border);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.3);
+}
+
+.map-sheet-body {
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .map-sheet-close {
   position: absolute;
+  z-index: 1;
   right: 4px;
   top: 2px;
   width: 36px;
   height: 36px;
   border: 0;
-  background: transparent;
+  border-radius: 50%;
+  background: var(--surface-2);
   color: var(--muted);
   font-size: 20px;
 }

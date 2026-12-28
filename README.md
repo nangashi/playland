@@ -5,7 +5,7 @@
 （DB の `event_occurrences` 等は残してあり、開催日の処理はコミット `4e4a18b` までの履歴にある）。
 保存は家族で 1 つを共有する（プロフィールはない）。
 
-構成: React + Vite（画面） / Hono on Cloudflare Workers（API） / D1（データ） / 非公開 R2（写真） / Leaflet + 地理院タイル（地図）。
+構成: React + Vite（画面） / Hono on Cloudflare Workers（API） / D1（データ） / 非公開 R2（写真） / MapLibre GL JS + OpenFreeMap（地図。予備は地理院タイル）。
 候補の取り込みは、リポジトリ内のスキルと固定の登録コマンドで手動実行する（本番へは親の承認後に `--target production --confirm` で登録し、候補は下書き・写真は採用待ちで入る）。
 
 ## ローカル開発
@@ -142,6 +142,10 @@ mkdir -p .claude/skills/collect-outings && ln -s ../../../skills/collect-outings
 - 家族で「興味なし」にした候補は、「興味なしも表示」を選んだときだけ一覧・地図に出る。
 - 地図は一覧と同じ検索条件・検索関数を使い（`GET /api/map-items`、ページ分割なし・最大 500 か所）、同じ場所の候補を 1 つのマーカーにまとめる。
   座標のない候補は地図から消さず「ちずに だせない ○けん」と表示する。背景地図の設定は `src/web/map/tiles.ts` だけで差し替えられる。
+- 背景地図は OpenFreeMap（OpenStreetMap のデータ、キー不要）の liberty スタイルを、地名を日本語だけにして使う。
+  スタイルが 8 秒以内に取れない、またはタイルが 1 枚も読めないときは、地理院の標準地図に自動で切り替える（`src/web/map/background.ts`）。
+  表示には WebGL が必要で、使えない端末では一覧（管理画面では緯度・経度の入力）に案内する。
+- 管理画面の「家族の設定」（自宅の位置）の地図は、自宅周辺を新しい相手に伝えないよう、地理院タイルだけを使い OpenFreeMap とは通信しない。
 - 写真は実際のファイル内容で形式を判定し（JPEG・PNG・WebP、5MB まで）、`GET /media/:id` から認証後にだけ返す。
 
 ## 本番
