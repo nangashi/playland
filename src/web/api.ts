@@ -155,6 +155,11 @@ export function setMediaStatus(id: string, status: "active" | "hidden") {
   return request<void>(`/api/admin/media/${encodeURIComponent(id)}`, json("PATCH", { status }));
 }
 
+/** 一覧に使う 1 枚にする */
+export function setMediaCover(id: string) {
+  return request<void>(`/api/admin/media/${encodeURIComponent(id)}`, json("PATCH", { cover: true }));
+}
+
 /** 親の画面用の写真の URL（非表示・採用待ちも表示できる） */
 export function adminMediaUrl(id: string) {
   return `/api/admin/media/${encodeURIComponent(id)}/file`;

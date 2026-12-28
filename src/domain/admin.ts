@@ -19,7 +19,7 @@ import {
 import { isKnownTagId } from "./tags";
 import { isReading, matchesAllTerms, READING_ERROR, searchTerms } from "./textMatch";
 import type { AdminItemSummary } from "./api";
-import type { PublishStatus } from "./model";
+import type { MediaStatus, PublishStatus } from "./model";
 
 /** 親の編集入力。API と画面で共有し、サーバーでも必ず検証する */
 
@@ -234,22 +234,53 @@ export type PlacePatchInput = z.input<typeof placePatchSchema>;
 export type TransportPatchInput = z.input<typeof transportPatchSchema>;
 export type SettingsPatchInput = z.input<typeof settingsPatchSchema>;
 
+/** 写真の変更。表示・非表示の切り替えか、一覧の 1 枚にする指定のどちらか一方 */
+export const mediaPatchSchema = z.union([
+  z.object({ status: z.enum(["active", "hidden"]) }).strict(),
+  z.object({ cover: z.literal(true) }).strict(),
+]);
+
+const mediaIdList = z
+  .array(idSchema)
+  .max(50)
+  .transform((ids) => [...new Set(ids)])
+  .default([]);
+
 /**
  * 承認待ちの候補への親の判断。publish=公開 / reject=見送り（非表示）/ photos=写真だけ確定（公開済みの候補）。
- * accept_media_ids に入れた採用待ちの写真を表示し、入れなかった採用待ちの写真は消す（見送りではすべて消す）
+ * accept_media_ids に入れた採用待ちの写真を表示し、入れなかった採用待ちの写真は消す（見送りではすべて消す）。
+ * hide_media_ids は表示中の写真のうち非表示にするもの、cover_media_id は一覧の 1 枚にする写真（見送りではどちらも無視する）
  */
 export const inboxDecisionSchema = z
   .object({
     version: z.number().int().min(1),
     decision: z.enum(["publish", "reject", "photos"]),
-    accept_media_ids: z
-      .array(idSchema)
-      .max(50)
-      .transform((ids) => [...new Set(ids)])
-      .default([]),
+    accept_media_ids: mediaIdList,
+    hide_media_ids: mediaIdList,
+    cover_media_id: idSchema.nullable().default(null),
   })
   .strict();
 export type InboxDecisionInput = z.input<typeof inboxDecisionSchema>;
+
+/** 一覧に使う写真の選び直し（画面側）。選んでいた写真が残らないときは、残る写真の先頭にする（なければ null） */
+export function keepCover(cover: string | null, remainingIds: readonly string[]): string | null {
+  return cover !== null && remainingIds.includes(cover) ? cover : (remainingIds[0] ?? null);
+}
+
+/**
+ * 確定で送る cover_media_id（画面側）。今の一覧の 1 枚（表示中の先頭）のままなら null にして、並びを書き換えない。
+ * ただし、今の 1 枚より前に並ぶ採用待ちの写真を採用すると一覧の 1 枚が入れ替わるため、そのときは送る。
+ * media は一覧と同じ並び（sort_order 順）
+ */
+export function coverToSend(
+  cover: string | null,
+  media: readonly { id: string; status: MediaStatus }[],
+  acceptedIds: ReadonlySet<string>,
+): string | null {
+  const first = media.find((m) => m.status === "active" || (m.status === "pending" && acceptedIds.has(m.id)));
+  const current = media.find((m) => m.status === "active");
+  return cover === current?.id && first === current ? null : cover;
+}
 
 /**
  * 管理画面の候補一覧の絞り込み（画面側で実行）。公開状態（null=すべて）と文字列検索。

@@ -74,6 +74,41 @@ describe("写真", () => {
     expect(detail.cover).toBeNull();
   });
 
+  it("一覧に使う 1 枚を選び直し、監査ログを残す", async () => {
+    const headers = await parentLogin();
+    const add = async () =>
+      ((await (await upload(headers, { item_id: "it-gym-spot", kind: "venue" })).json()) as { id: string }).id;
+    const [first, second] = [await add(), await add()];
+    const cover = async () => ((await (await get("/api/items/it-gym-spot")).json()) as ItemDetailResponse).cover?.id;
+    expect(await cover()).toBe(first);
+    expect((await sendJson("PATCH", `/api/admin/media/${second}`, { cover: true }, headers)).status).toBe(204);
+    expect(await cover()).toBe(second);
+    const { results } = await env.DB.prepare("SELECT id, sort_order FROM media ORDER BY sort_order").all();
+    expect(results).toEqual([{ id: second, sort_order: -1 }, { id: first, sort_order: 0 }]);
+    const log = await env.DB.prepare(
+      "SELECT action, changed_fields FROM audit_log WHERE target_id = ? AND action != 'create'",
+    ).bind(second).all();
+    expect(log.results).toEqual([{ action: "update", changed_fields: '["sort_order"]' }]);
+  });
+
+  it("非表示・場所・存在しない写真は一覧の 1 枚にできず、不正な形は 400", async () => {
+    const headers = await parentLogin();
+    const add = async (target: Record<string, string>) =>
+      ((await (await upload(headers, { ...target, kind: "venue" })).json()) as { id: string }).id;
+    const hidden = await add({ item_id: "it-gym-spot" });
+    await sendJson("PATCH", `/api/admin/media/${hidden}`, { status: "hidden" }, headers);
+    const ofPlace = await add({ place_id: "pl-sample-science" });
+    const patch = async (id: string, body: unknown) => (await sendJson("PATCH", `/api/admin/media/${id}`, body, headers)).status;
+    for (const id of [hidden, ofPlace, "no-such-media"]) expect(await patch(id, { cover: true })).toBe(404);
+    for (const body of [{ cover: false }, { cover: true, status: "active" }, { status: "pending" }, {}, null]) {
+      expect(await patch(ofPlace, body)).toBe(400);
+    }
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE changed_fields = '[\"sort_order\"]'").first();
+    expect(n).toEqual({ n: 0 });
+    const { results } = await env.DB.prepare("SELECT DISTINCT sort_order FROM media").all();
+    expect(results).toEqual([{ sort_order: 0 }]);
+  });
+
   it("写真も家族認証の内側（A17）", async () => {
     const headers = await parentLogin();
     const { id } = (await (await upload(headers, { item_id: "it-gym-spot", kind: "venue" })).json()) as { id: string };

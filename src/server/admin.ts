@@ -9,6 +9,7 @@ import {
   itemCreateSchema,
   inboxDecisionSchema,
   itemPatchSchema,
+  mediaPatchSchema,
   mediaUploadFieldsSchema,
   pinSchema,
   placePatchSchema,
@@ -190,7 +191,8 @@ adminApi.get("/inbox", async (c) => {
 
 /**
  * 親の判断を 1 トランザクションで反映する（候補の版が一致するときだけ）。
- * 採用した写真を表示にし、採用しなかった採用待ちの写真は消す（家族内の利用として親が認めたものだけを残す）
+ * 採用した写真を表示にし、採用しなかった採用待ちの写真は消す（家族内の利用として親が認めたものだけを残す）。
+ * 表示中の写真は非表示にでき、残る写真から一覧の 1 枚を選べる
  */
 adminApi.post("/inbox/:id", async (c) => {
   const id = idSchema.safeParse(c.req.param("id"));
@@ -210,11 +212,18 @@ adminApi.post("/inbox/:id", async (c) => {
   const guard = `EXISTS (SELECT 1 FROM items WHERE id = ? AND version = ?)`;
   const g = [id.data, version];
   const accept = input.decision === "reject" ? [] : input.accept_media_ids;
-  const { results: pending } = await db
-    .prepare(`SELECT id, r2_key FROM media WHERE item_id = ? AND status = 'pending'`)
-    .bind(id.data)
-    .all<{ id: string; r2_key: string }>();
+  const hide = input.decision === "reject" ? [] : input.hide_media_ids;
+  const cover = input.decision === "reject" ? null : input.cover_media_id;
+  const media = await repo.listMediaFor(db, { itemId: id.data, placeId: null }, true);
+  const pending = media.filter((m) => m.status === "pending");
+  const activeIds = new Set(media.filter((m) => m.status === "active").map((m) => m.id));
   const acceptSet = new Set(accept);
+  // 写真の表示の切り替えでは候補の版が上がらない。別の画面で写真の状態が変わっていたら、読み込み直してもらう
+  if (hide.some((m) => !activeIds.has(m))) return conflict(c, current.version);
+  if (cover !== null) {
+    const remains = activeIds.has(cover) ? !hide.includes(cover) : acceptSet.has(cover) && pending.some((m) => m.id === cover);
+    if (!remains) return conflict(c, current.version);
+  }
   const discarded = pending.filter((m) => !acceptSet.has(m.id));
 
   const stmts: D1PreparedStatement[] = [];
@@ -239,6 +248,13 @@ adminApi.post("/inbox/:id", async (c) => {
       db.prepare(`DELETE FROM media WHERE id = ? AND status = 'pending' AND ${guard}`).bind(m.id, ...g),
     );
   }
+  for (const mediaId of hide) {
+    stmts.push(
+      ...mediaWithAudit(db, c, mediaId, "hide", "status", `status = 'hidden'`, now, `item_id = ? AND ${guard}`, [id.data, ...g]),
+    );
+  }
+  // 採用の反映より後に置く（同じ要求で採用した写真も表示中になっている）
+  if (cover !== null) stmts.push(...coverWithAudit(db, c, cover, now, `item_id = ? AND ${guard}`, [id.data, ...g]));
   const status = input.decision === "publish" ? "published" : input.decision === "reject" ? "hidden" : current.publish_status;
   stmts.push(
     auditGuarded(db, c, "item", id.data, version, input.decision === "photos" ? ["media"] : ["publish_status"], now, guard, g),
@@ -574,16 +590,17 @@ adminApi.get("/media/:id/file", async (c) => {
 adminApi.patch("/media/:id", async (c) => {
   const id = idSchema.safeParse(c.req.param("id"));
   if (!id.success) return notFound(c);
-  let body: unknown;
-  try {
-    body = await c.req.json();
-  } catch {
-    return c.json({ error: "invalid" }, 400);
-  }
-  const status = (body as { status?: unknown })?.status;
-  if (status !== "active" && status !== "hidden") return c.json({ error: "invalid" }, 400);
+  const input = await parseJson(c, mediaPatchSchema);
+  if (!input) return c.json({ error: "invalid" }, 400);
   const db = c.env.DB;
   const now = new Date().toISOString();
+  if ("cover" in input) {
+    // 場所の写真・非表示・採用待ちは一覧の 1 枚に指定できない
+    const results = await db.batch(coverWithAudit(db, c, id.data, now, "item_id IS NOT NULL", []));
+    if ((results.at(-1)?.meta.changes ?? 0) === 0) return notFound(c);
+    return c.body(null, 204);
+  }
+  const { status } = input;
   const [, result] = await db.batch([
     audit(db, c, "media", id.data, status === "hidden" ? "hide" : "update", null, ["status"], now),
     // 採用待ちの写真は承認待ちの画面で扱う
@@ -646,6 +663,36 @@ function auditGuarded(
        SELECT ?, ?, 'update', ?, ?, ?, ? WHERE ${guard}`,
     )
     .bind(targetType, targetId, actorOf(c), expectedVersion + 1, JSON.stringify(changed), now, ...guardParams);
+}
+
+/** 表示中の写真の変更と監査ログ。条件に合わなければどちらも書かない（ログは変更前の状態で判定するため先に置く） */
+function mediaWithAudit(
+  db: D1Database,
+  c: Context<AppEnv>,
+  mediaId: string,
+  action: "update" | "hide",
+  changed: "status" | "sort_order",
+  set: string,
+  now: string,
+  condition: string,
+  conditionParams: unknown[],
+) {
+  const where = `id = ? AND status = 'active' AND ${condition}`;
+  return [
+    db
+      .prepare(
+        `INSERT INTO audit_log (target_type, target_id, action, actor, version_after, changed_fields, created_at)
+         SELECT 'media', id, ?, ?, NULL, ?, ? FROM media WHERE ${where}`,
+      )
+      .bind(action, actorOf(c), JSON.stringify([changed]), now, mediaId, ...conditionParams),
+    db.prepare(`UPDATE media SET ${set} WHERE ${where}`).bind(mediaId, ...conditionParams),
+  ];
+}
+
+/** 一覧の 1 枚は sort_order が最小の写真なので、その候補の最小値より前に置く（ほかの行は動かさない） */
+function coverWithAudit(db: D1Database, c: Context<AppEnv>, mediaId: string, now: string, condition: string, params: unknown[]) {
+  const set = `sort_order = (SELECT MIN(m.sort_order) FROM media m WHERE m.item_id = media.item_id) - 1`;
+  return mediaWithAudit(db, c, mediaId, "update", "sort_order", set, now, condition, params);
 }
 
 /** DB の制約違反は 400 にする。それ以外は上位の 500 へ */

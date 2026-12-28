@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { httpUrlSchema } from "../domain/admin";
-import { MAX_IMAGE_BYTES, sha256Hex, sniffImageType } from "../domain/image";
+import { MAX_IMAGE_BYTES, MIN_PHOTO_LONG_SIDE, readImageSize, sha256Hex, sniffImageType } from "../domain/image";
 import { idSchema, mediaKinds } from "../domain/model";
 
 /**
@@ -65,6 +65,31 @@ export function itemRefLabel(ref: PhotoCandidate["item"]): string {
   return "item_id" in ref ? ref.item_id : ref.source_key;
 }
 
+/** 取得時に名乗る User-Agent（個人名・連絡先は入れない） */
+export const PHOTO_USER_AGENT = "playland-photo-intake/1.0";
+
+const MAX_RETRY_WAIT_MS = 60_000;
+/** HTTP の日時形式（例: Thu, 01 Jan 2026 00:00:30 GMT） */
+const HTTP_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** 混雑の応答（429・503）で、待って再試行してよい時間（ミリ秒）。Retry-After がない・読めない・60 秒を超えるなら null */
+export function retryWaitMs(status: number, retryAfter: string | null, now: Date = new Date()): number | null {
+  if (status !== 429 && status !== 503) return null;
+  const value = retryAfter?.trim();
+  if (!value) return null;
+  // 整数の秒数か日時のどちらか（Date.parse は "1.5" なども日付と読むため、先に形式を確かめる）
+  const isSeconds = /^\d+$/.test(value);
+  if (!isSeconds && !HTTP_DATE.test(value)) return null;
+  const ms = isSeconds ? Number(value) * 1000 : Math.max(0, Date.parse(value) - now.getTime());
+  return ms <= MAX_RETRY_WAIT_MS ? ms : null;
+}
+
+/** 次の取得まで空ける時間（ミリ秒）。Wikimedia は取得の頻度を制限しているため長めに空ける */
+export function photoIntervalMs(imageUrl: string): number {
+  const { hostname } = new URL(imageUrl);
+  return hostname === "wikimedia.org" || hostname.endsWith(".wikimedia.org") ? 5_000 : 500;
+}
+
 export interface PhotoStageOutcome {
   index: number;
   result: "staged" | "skipped_duplicate" | "error";
@@ -82,7 +107,7 @@ export interface PhotoStageInput {
 
 /**
  * 取得した写真を採用待ちで保存する。
- * - 形式・サイズを確かめ直す
+ * - 形式・サイズを確かめ直す。長い辺が短い画像・縦横を読み取れない画像は保存しない
  * - 同じ候補に同じ画像があれば保存しない（再実行で重複しない）
  * - R2 → D1 の順に書き、D1 が失敗したら R2 のファイルを消す
  */
@@ -105,6 +130,16 @@ export async function stagePhotos(
     const contentType = sniffImageType(bytes);
     if (!contentType || bytes.byteLength > MAX_IMAGE_BYTES) {
       outcomes.push({ ...base, result: "error", reason: "形式・サイズが対象外です" });
+      continue;
+    }
+    const size = readImageSize(bytes);
+    if (!size) {
+      outcomes.push({ ...base, result: "error", reason: "画像の縦横を読み取れません" });
+      continue;
+    }
+    if (Math.max(size.width, size.height) < MIN_PHOTO_LONG_SIDE) {
+      const reason = `画像が小さすぎます（${size.width}×${size.height}px。長い辺が ${MIN_PHOTO_LONG_SIDE}px 以上必要）`;
+      outcomes.push({ ...base, result: "error", reason });
       continue;
     }
     const item = await options.resolveItem(c.item);

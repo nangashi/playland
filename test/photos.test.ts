@@ -2,13 +2,9 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ItemDetailResponse } from "../src/domain/api";
 import { itemResolver, photoListSchema, stagePhotos, type PhotoCandidate } from "../src/ingest/photos";
-import { get, seed } from "./helpers";
+import { get, seed, testPng } from "./helpers";
 
-// 1x1 の PNG
-const PNG = Uint8Array.from(
-  atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
-  (c) => c.charCodeAt(0),
-);
+const PNG = testPng();
 
 const candidate = {
   item: { source_id: "official-site", source_key: "woodshop" },
@@ -82,6 +78,16 @@ describe("写真の保存（採用待ち）", () => {
     expect(unknownItem[0]?.result).toBe("error");
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM media").first<{ n: number }>();
     expect(n?.n).toBe(0);
+  });
+
+  it("長い辺が 640px 未満・縦横を読み取れない画像は、理由を付けて保存しない", async () => {
+    const truncated = testPng().slice(0, 18);
+    const r = await run([{ bytes: testPng(639, 480) }, { bytes: truncated }, { bytes: testPng(200, 640) }]);
+    expect(r[0]).toMatchObject({ result: "error", media_id: null, reason: expect.stringContaining("639×480px") });
+    expect(r[1]).toMatchObject({ result: "error", media_id: null, reason: "画像の縦横を読み取れません" });
+    expect(r[2]?.result).toBe("staged");
+    const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM media").first<{ n: number }>();
+    expect(n?.n).toBe(1);
   });
 
   it("出典キーのない候補（管理画面で追加したもの）は item_id で指定できる", async () => {
