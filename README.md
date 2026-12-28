@@ -6,7 +6,7 @@
 保存は家族で 1 つを共有する（プロフィールはない）。
 
 構成: React + Vite（画面） / Hono on Cloudflare Workers（API） / D1（データ） / 非公開 R2（写真） / Leaflet + 地理院タイル（地図）。
-候補の取り込みは、リポジトリ内のスキルと固定の登録コマンドで手動実行する（本番へは親の承認後に `--target production --confirm` で登録し、候補は下書き・写真は採用待ちで入る）。
+候補の取り込みは、リポジトリ内のスキルと固定の登録コマンドで手動実行する（本番へは親の承認後に `--target production --confirm` で登録し、候補も写真も確認待ちで入る）。
 
 ## ローカル開発
 
@@ -52,20 +52,25 @@ git worktree remove ../playland.worktrees/feat-<名前>   # 片付け（コピ�
 LLM（コードエージェント）が候補を調べて登録用 JSON を作り、固定コードが検証・照合・登録する。手順の原本は
 [skills/collect-outings/SKILL.md](skills/collect-outings/SKILL.md)。収集元は `config/sources.yaml`、タグは `src/domain/tags.ts`。
 
-候補は **下書き**、写真は **採用待ち** で登録され、家族の画面には出ない。親は管理画面の「承認待ち」（`/admin/inbox`）で
-内容・根拠・確認してほしい点・写真を見て、残す写真と一覧に使う 1 枚を選んで「公開する」か「見送る」を押す（見送った候補は非表示で残り、再び取り込まれない）。
-コマンドの実行はエージェントが行い、親は承認待ちの URL を開くだけにする。
+候補も写真も **確認待ち** で登録され、家族の画面には出ない。親は管理画面の「確認する」（`/admin/inbox`）で 1 件ずつ
+内容・根拠・確かめてほしいこと・写真を見て、残す写真と一覧に使う 1 枚を選んで「公開する」か「見送る」を押す（見送った候補は非公開で残り、再び取り込まれない）。
+コマンドの実行はエージェントが行い、親は確認画面の URL を開くだけにする。
+
+**公開の条件**：雨の日・地図の位置・種類（定義済みのタグが 1 つ以上）の 3 つが決まっていること（`src/domain/publish.ts`。画面とサーバーで同じ判定を使う）。
+そろっていない候補の公開と、公開中の候補でこれらを新しく空にする変更（位置のない場所への付け替え、使っている場所の座標の消去、
+タグの付け直しで 0 件にすることを含む）は断る。前から空のある公開中の候補は、ほかの項目を今までどおり直せる。非公開にするのはいつでもできる。
+管理画面の「追加」で足した候補も確認待ちで入る。
 
 ```bash
 pnpm ingest export-known --target local              # 照合用の既存データ（家族の情報は含めない）
 pnpm ingest validate .local/ingest/<batch>.json      # 形式・根拠・整合（DB を見ない）
 pnpm ingest run      .local/ingest/<batch>.json --target local [--photos .local/ingest/<photos>.json]
-                                                     # 下書きで登録→座標→距離→写真を採用待ちで保存（通常はこれだけ）
+                                                     # 確認待ちで登録→座標→距離→写真を確認待ちで保存（通常はこれだけ）
 pnpm ingest preview  .local/ingest/<batch>.json --target local
-pnpm ingest apply    .local/ingest/<batch>.json --target local [--accept 1,3|all]   # 下書きで登録だけ
+pnpm ingest apply    .local/ingest/<batch>.json --target local [--accept 1,3|all]   # 確認待ちで登録だけ
 pnpm ingest geocode --target local [--apply]         # 住所から座標（国土地理院 住所検索・おおよその位置）
 pnpm ingest distances --target local                 # すべての場所の自宅からの距離を計算し直す（既存データの補完）
-pnpm ingest photos-fetch .local/ingest/<photos>.json --target local   # 写真を取得して採用待ちで保存
+pnpm ingest photos-fetch .local/ingest/<photos>.json --target local   # 写真を取得して確認待ちで保存
 pnpm ingest enrich-export --target local [--all]                  # 空欄の残る候補（既定は管理画面で追加した候補）
 pnpm ingest enrich-preview .local/ingest/<enrich>.json --target local
 pnpm ingest enrich-apply   .local/ingest/<enrich>.json --target local --accept 0,2|all
@@ -77,7 +82,7 @@ pnpm ingest retag-apply    .local/ingest/retag-<batch>.json --target local [--ac
 
 - 補足（enrich）は、既存の候補の空欄（unknown・null・未判定のタグ・場所の住所）だけを埋める。値の入った項目は変えず、
   書き出したときの版と一致する候補だけを更新する。親の確認日時は変えず、根拠は出典（`source_entries`）に残す。
-  写真のない候補も書き出し、写真リストでは出典キーの代わりに `item_id` で候補を指定できる（取得と採用待ちでの保存は photos-fetch）。
+  写真のない候補も書き出し、写真リストでは出典キーの代わりに `item_id` で候補を指定できる（取得と確認待ちでの保存は photos-fetch）。
 - タグの付け直し（retag）は、タグ再編（タグの廃止・追加）のあとに既存の候補のタグだけを増減（`add` / `remove`）で書き換える。
   候補は出典キー（`source_id` + `source_key`、出典のない候補は `item_id`）で指し、タイトルと書き出したときの版が一致するときだけ書く。
   書き換えるのは `item_tags` と候補の版・更新日時だけで、他の項目・判定状況（`*_tags_status`）・親の確認日時は変えない。
@@ -86,8 +91,8 @@ pnpm ingest retag-apply    .local/ingest/retag-<batch>.json --target local [--ac
   `.local/ingest/retag-<batch>.undo.json` に書き出す（既にあれば `.2` などを付けて上書きしない。外した未定義のタグは戻し用に入らない）。
   形式は `fixtures/ingest/sample-retag.json` と `src/ingest/retag.ts`。
 
-- 写真は家族内の私的な利用として、掲載ページ・画像 URL・クレジットを記録して非公開 R2 に「採用待ち」で保存する。
-  親が承認待ちの画面で採用したものだけを表示し、採用しなかったものは消す。同じ画面で、いまの写真を外す（非表示にする）ことと、
+- 写真は家族内の私的な利用として、掲載ページ・画像 URL・クレジットを記録して非公開 R2 に「確認待ち」で保存する。
+  親が確認画面で残すと選んだものだけを表示し、選ばなかったものは消す（画面に出ていない写真が届いていたら、消さずに読み込み直してもらう）。同じ画面で、いまの写真を外す（非公開にする）ことと、
   一覧に使う 1 枚の指定もできる（候補の編集画面でも変えられる）。
 - 写真の入手元は Wikimedia Commons を優先し、なければ公式サイト（規約で複製を禁じるもの・条件を確認できないものは使わない）。
   Google マップの写真は使わない。
@@ -103,7 +108,7 @@ pnpm ingest retag-apply    .local/ingest/retag-<batch>.json --target local [--ac
   本番の `retag-apply` は、親が承認した番号の `--accept` も必須。
 - 終了コード（全コマンド共通）: 0 は成功、1 は失敗（検証 NG・登録の失敗など）、2 は使い方の誤り（引数・`--target` の指定・本番での `--confirm` の不足など）。
   `run` と `retag-apply` は 3 もある。`run` は一部の候補の登録に失敗したか、写真の取得に失敗があったこと、`retag-apply` は
-  一部のエントリを適用できなかった（書き出し後の変更・タイトル不一致・候補なし・DB エラー）ことを表す（再実行で残りを完了できる）。
+  一部のエントリを適用できなかった（書き出し後の変更・タイトル不一致・公開中のタグが 0 件になる・候補なし・DB エラー）ことを表す（再実行で残りを完了できる）。
   `retag-apply` は、適用できたものがなく失敗だけがあるとき 1、検証 NG も 1、本番で `--confirm` / `--accept` がないときは 2。
 - Claude Code から使うには `.claude/skills/collect-outings/SKILL.md` に原本へのリンクを置く（下記）。
 

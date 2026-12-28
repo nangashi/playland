@@ -1,9 +1,10 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AdminInboxResponse, ItemDetailResponse } from "../src/domain/api";
-import { coverToSend, keepCover } from "../src/domain/admin";
+import { applyPhotoChoice, coverToSend, keepCover } from "../src/domain/admin";
 import { itemResolver, stagePhotos } from "../src/ingest/photos";
-import { get, parentLogin, seed, sendJson, testPng } from "./helpers";
+import { app } from "../src/server/app";
+import { get, ORIGIN, parentLogin, seed, sendJson, testPng } from "./helpers";
 
 // 取り込める大きさの PNG と、中身の違う 2 枚目
 const PNG = testPng();
@@ -34,8 +35,34 @@ async function inbox(headers: Record<string, string>): Promise<AdminInboxRespons
   return res.json();
 }
 
-const decide = (id: string, body: unknown, headers: Record<string, string>) =>
-  sendJson("POST", `/api/admin/inbox/${id}`, body, headers);
+const pendingIds = async (id: string) =>
+  (await env.DB.prepare("SELECT id FROM media WHERE item_id = ? AND status = 'pending'").bind(id).all<{ id: string }>()).results.map((r) => r.id);
+
+/** 画面に出ていた採用待ちの写真は、指定しなければ今の顔ぶれを送る */
+const decide = async (id: string, body: Record<string, unknown>, headers: Record<string, string>) =>
+  sendJson("POST", `/api/admin/inbox/${id}`, { pending_media_ids: await pendingIds(id), ...body }, headers);
+
+/** 公開の条件（雨の日・種類。位置は場所にある）をそろえる */
+const completeDraft = () =>
+  env.DB.batch([
+    env.DB.prepare(
+      "UPDATE items SET rain_policy = 'ok', facility_tags_status = 'assessed', experience_tags_status = 'assessed' WHERE id = 'it-draft'",
+    ),
+    env.DB.prepare("INSERT INTO item_tags (item_id, tag_id) VALUES ('it-draft', 'park')"),
+  ]);
+
+/** 断ったときに変わってはいけないもの */
+const snapshot = async () => {
+  const all = async (sql: string) => (await env.DB.prepare(sql).all()).results;
+  return {
+    items: await all("SELECT * FROM items ORDER BY id"),
+    tags: await all("SELECT * FROM item_tags ORDER BY item_id, tag_id"),
+    places: await all("SELECT * FROM places ORDER BY id"),
+    media: await all("SELECT * FROM media ORDER BY id"),
+    audit: await all("SELECT * FROM audit_log ORDER BY id"),
+    files: (await env.MEDIA.list()).objects.map((o) => o.key),
+  };
+};
 
 beforeEach(async () => {
   await seed();
@@ -46,7 +73,7 @@ beforeEach(async () => {
   ).run();
 });
 
-describe("承認待ち", () => {
+describe("確認待ち", () => {
   it("親セッションなしでは見られない・判断できない", async () => {
     expect((await get("/api/admin/inbox")).status).toBe(401);
     expect((await decide("it-draft", { version: 1, decision: "publish" }, {})).status).toBe(401);
@@ -84,6 +111,7 @@ describe("承認待ち", () => {
 
   it("公開すると一覧に出て、選んだ写真だけを表示し、選ばなかった写真は消す", async () => {
     const [keep, drop] = await stage("it-draft");
+    await completeDraft();
     const headers = await parentLogin();
     const res = await decide("it-draft", { version: 1, decision: "publish", accept_media_ids: [keep] }, headers);
     expect(res.status).toBe(200);
@@ -134,14 +162,189 @@ describe("承認待ち", () => {
 
   it("他の候補の写真を採用できない", async () => {
     const [other] = await stage("it-park-spot");
+    await completeDraft();
     const headers = await parentLogin();
-    await decide("it-draft", { version: 1, decision: "publish", accept_media_ids: [other] }, headers);
+    const res = await decide("it-draft", { version: 1, decision: "publish", accept_media_ids: [other] }, headers);
+    expect(res.status).toBe(200);
     const row = await env.DB.prepare("SELECT status FROM media WHERE id = ?").bind(other).first();
     expect(row).toEqual({ status: "pending" });
   });
 });
 
-describe("承認待ちでの写真の入れ替え", () => {
+describe("公開の条件（確認画面）", () => {
+  const publish = { version: 1, decision: "publish" };
+
+  it("足りないものがあれば 422 で名前を返し、写真も監査ログも変えない", async () => {
+    await stage("it-draft");
+    const headers = await parentLogin();
+    const before = await snapshot();
+    const res = await decide("it-draft", publish, headers);
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ missing: ["rain", "tags"], error: expect.stringContaining("雨の日・種類") });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("1 つずつ欠けていても断り、そろえば公開できる", async () => {
+    await completeDraft();
+    const headers = await parentLogin();
+    const cases: [string, string, string][] = [
+      ["UPDATE items SET rain_policy = 'unknown' WHERE id = 'it-draft'", "UPDATE items SET rain_policy = 'ok' WHERE id = 'it-draft'", "rain"],
+      ["UPDATE items SET place_id = 'pl-sample-gym' WHERE id = 'it-draft'", "UPDATE items SET place_id = 'pl-sample-park' WHERE id = 'it-draft'", "position"],
+      ["UPDATE items SET experience_tags_status = 'unassessed' WHERE id = 'it-draft'", "UPDATE items SET experience_tags_status = 'assessed' WHERE id = 'it-draft'", "tags"],
+      // 廃止したタグだけでは決まったことにしない
+      ["UPDATE item_tags SET tag_id = 'vehicles' WHERE item_id = 'it-draft'", "UPDATE item_tags SET tag_id = 'park' WHERE item_id = 'it-draft'", "tags"],
+    ];
+    for (const [breakIt, fix, missing] of cases) {
+      await env.DB.prepare(breakIt).run();
+      const res = await decide("it-draft", publish, headers);
+      expect(res.status, breakIt).toBe(422);
+      expect(await res.json()).toMatchObject({ missing: [missing] });
+      await env.DB.prepare(fix).run();
+    }
+    expect((await decide("it-draft", publish, headers)).status).toBe(200);
+    expect((await get("/api/items/it-draft")).status).toBe(200);
+  });
+
+  it("足りないものがあっても見送れる", async () => {
+    const headers = await parentLogin();
+    expect((await decide("it-draft", { version: 1, decision: "reject" }, headers)).status).toBe(200);
+  });
+
+  it("もともと空の公開中の候補も、写真だけ確定できる", async () => {
+    const [keep] = await stage("it-gym-spot");
+    const headers = await parentLogin();
+    const res = await decide("it-gym-spot", { version: 1, decision: "photos", accept_media_ids: [keep] }, headers);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("見ていない写真を消さない", () => {
+  it("採用待ちの一覧は必須", async () => {
+    const headers = await parentLogin();
+    const res = await sendJson("POST", "/api/admin/inbox/it-draft", { version: 1, decision: "reject" }, headers);
+    expect(res.status).toBe(400);
+  });
+
+  it("顔ぶれが違えば、公開・見送り・写真だけのどれも 409 で、何も書かず何も消さない", async () => {
+    const [a, b] = (await stage("it-draft")) as [string, string];
+    const [c, d] = (await stage("it-park-spot")) as [string, string];
+    await completeDraft();
+    const headers = await parentLogin();
+    const before = await snapshot();
+    for (const pending_media_ids of [[], [a], [a, "already-gone"], [a, b, "already-gone"]]) {
+      for (const decision of ["publish", "reject"]) {
+        const res = await decide("it-draft", { version: 1, decision, pending_media_ids }, headers);
+        expect(res.status, `${decision} ${pending_media_ids}`).toBe(409);
+        expect(await res.json()).toMatchObject({ current_version: 1 });
+      }
+    }
+    expect((await decide("it-park-spot", { version: 1, decision: "photos", accept_media_ids: [c], pending_media_ids: [c] }, headers)).status).toBe(409);
+    expect(await snapshot()).toEqual(before);
+    // 順番と重複は問わない
+    expect((await decide("it-park-spot", { version: 1, decision: "photos", pending_media_ids: [d, c, d] }, headers)).status).toBe(200);
+  });
+});
+
+describe("判定と書き込みの間の変更", () => {
+  /** 書き込み（batch）の直前に別の変更を割り込ませて、確認の判断を送る */
+  async function decideWithRace(body: Record<string, unknown>, interfere: () => Promise<unknown>) {
+    const headers = await parentLogin();
+    const pending_media_ids = await pendingIds("it-draft");
+    let before: Awaited<ReturnType<typeof snapshot>> | undefined;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            await interfere();
+            before = await snapshot();
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const ctx = createExecutionContext();
+    const res = await app.fetch(
+      new Request(`${ORIGIN}/api/admin/inbox/it-draft`, {
+        method: "POST",
+        headers: { Origin: ORIGIN, "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ version: 1, pending_media_ids, ...body }),
+      }),
+      { ...env, DB },
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(before).toBeDefined();
+    expect(await snapshot()).toEqual(before);
+    return res;
+  }
+
+  it("場所の座標が消えていたら公開しない", async () => {
+    await stage("it-draft");
+    await completeDraft();
+    const res = await decideWithRace({ decision: "publish" }, () =>
+      env.DB.prepare("UPDATE places SET latitude = NULL, longitude = NULL, position_accuracy = 'unknown' WHERE id = 'pl-sample-park'").run(),
+    );
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ missing: ["position"] });
+  });
+
+  it("新しい写真が届いていたら、公開も見送りもしない", async () => {
+    await completeDraft();
+    for (const decision of ["publish", "reject"]) {
+      await env.DB.prepare("DELETE FROM media").run();
+      const [first] = (await stage("it-draft")) as [string, string];
+      await env.DB.prepare("UPDATE media SET item_id = 'it-gym-spot' WHERE id = ?").bind(first).run();
+      const res = await decideWithRace({ decision }, () =>
+        env.DB.prepare("UPDATE media SET item_id = 'it-draft' WHERE id = ?").bind(first).run(),
+      );
+      expect(res.status, decision).toBe(409);
+    }
+  });
+
+  it("外す写真・一覧に使ういまの写真が表示中でなくなっていたら、確定しない", async () => {
+    await completeDraft();
+    const [a, b, c] = ["cur-a", "cur-b", "cur-c"];
+    const reset = () =>
+      env.DB.batch([
+        env.DB.prepare("DELETE FROM media"),
+        ...[a, b, c].map((id, i) =>
+          env.DB
+            .prepare(
+              `INSERT INTO media (id, r2_key, item_id, kind, content_type, byte_size, sha256, sort_order, created_at)
+               VALUES (?, ?, 'it-draft', 'venue', 'image/png', 1, ?, ?, 'x')`,
+            )
+            .bind(id, `media/${id}`, id, i),
+        ),
+      ]);
+    for (const body of [{ cover_media_id: b }, { hide_media_ids: [a, b] }, { hide_media_ids: [a], cover_media_id: b }]) {
+      for (const sql of ["UPDATE media SET status = 'hidden' WHERE id = ?", "DELETE FROM media WHERE id = ?"]) {
+        for (const decision of ["publish", "photos"]) {
+          await reset();
+          const res = await decideWithRace({ decision, ...body }, () => env.DB.prepare(sql).bind(b).run());
+          expect(res.status, JSON.stringify([decision, body, sql])).toBe(409);
+          expect(await res.json()).toMatchObject({ current_version: 1 });
+        }
+      }
+    }
+    // 指定していない写真が変わっただけなら確定できる
+    await reset();
+    await env.DB.prepare("UPDATE media SET status = 'hidden' WHERE id = ?").bind(c).run();
+    const res = await decide("it-draft", { version: 1, decision: "publish", hide_media_ids: [a], cover_media_id: b }, await parentLogin());
+    expect(res.status).toBe(200);
+  });
+
+  it("候補が変更されていたら公開しない", async () => {
+    await completeDraft();
+    const res = await decideWithRace({ decision: "publish" }, () =>
+      env.DB.prepare("UPDATE items SET rain_policy = 'unknown', version = 2 WHERE id = 'it-draft'").run(),
+    );
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("確認画面での写真の入れ替え", () => {
   const PARK = "it-park-spot";
 
   /** 表示中の 2 枚（old1 が一覧の 1 枚）と採用待ちの 2 枚がある公開中の候補 */
@@ -226,6 +429,24 @@ describe("承認待ちでの写真の入れ替え", () => {
     expect(await env.DB.prepare("SELECT version FROM items WHERE id = ?").bind(PARK).first()).toEqual({ version: 1 });
   });
 
+  it("写真が 100 枚を超えていても、まとめて残す・外すができる", async () => {
+    const { headers } = await setup();
+    const add = (prefix: string, status: string) =>
+      env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120)
+         INSERT INTO media (id, r2_key, item_id, kind, content_type, byte_size, sha256, sort_order, status, created_at)
+         SELECT ?1 || i, 'media/' || ?1 || i, ?2, 'venue', 'image/png', 1, ?1 || i, 100 + i, ?3, 'x' FROM n`,
+      ).bind(prefix, PARK, status);
+    await env.DB.batch([add("many-a", "active"), add("many-p", "pending")]);
+    const ids = (await rows()).filter((r) => r.id.startsWith("many-a")).map((r) => r.id);
+    const accept = await pendingIds(PARK);
+    const res = await decide(PARK, { version: 1, decision: "photos", accept_media_ids: accept, hide_media_ids: ids }, headers);
+    expect(res.status).toBe(200);
+    const after = await rows();
+    expect(after.filter((r) => r.status === "hidden")).toHaveLength(120);
+    expect(after.filter((r) => r.status === "active")).toHaveLength(2 + accept.length);
+  });
+
   it("版がずれていたら、写真の指定が古くても 409 で何も変えない", async () => {
     const { new1, headers } = await setup();
     const before = await rows();
@@ -254,6 +475,21 @@ describe("承認待ちでの写真の入れ替え", () => {
     expect(keepCover("c", ["a", "b"])).toBe("a");
     expect(keepCover(null, ["a"])).toBe("a");
     expect(keepCover("a", [])).toBeNull();
+  });
+
+  it("残しておいた写真の選択を今の写真に合わせる：新しい写真だけ初期値（残す）にする", () => {
+    const m = (id: string, status: "active" | "pending" | "hidden") => ({ id, status });
+    const media = [m("old1", "active"), m("old2", "active"), m("new1", "pending"), m("new2", "pending")];
+    expect(applyPhotoChoice(null, media)).toEqual({ accepted: new Set(["new1", "new2"]), removed: new Set(), cover: "old1" });
+    const saved = { seen: ["new1", "new2"], accepted: ["new2"], removed: ["old1"], cover: "new2" };
+    expect(applyPhotoChoice(saved, media)).toEqual({ accepted: new Set(["new2"]), removed: new Set(["old1"]), cover: "new2" });
+    expect(applyPhotoChoice(saved, [...media, m("new3", "pending")]).accepted).toEqual(new Set(["new2", "new3"]));
+    // 一覧に使うつもりの写真がなくなったら、残る写真の先頭
+    expect(applyPhotoChoice(saved, [m("old1", "hidden"), m("old2", "active"), m("new1", "pending")])).toEqual({
+      accepted: new Set(),
+      removed: new Set(),
+      cover: "old2",
+    });
   });
 
   it("画面から送る一覧の 1 枚：今のままなら null、変わるときだけ送る", () => {

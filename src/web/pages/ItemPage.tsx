@@ -57,7 +57,7 @@ export function ItemPage() {
         </button>
         {isParent && (
           <span className="detail-admin">
-            <Link to={`/admin/items/${encodeURIComponent(item.id)}`}>候補を編集</Link>
+            <Link to={`/admin/items/${encodeURIComponent(item.id)}`}>内容を直す</Link>
             {place && <Link to={`/admin/places/${encodeURIComponent(place.id)}`}>場所・移動を編集</Link>}
           </span>
         )}
