@@ -11,7 +11,7 @@ import {
   type LabelCandidate,
 } from "../src/domain/map";
 import { makeItem } from "./factories";
-import { get, parentLogin, seed, sendJson } from "./helpers";
+import { get, parentLogin, seed, send, sendJson } from "./helpers";
 
 const place = (id: string, lat: number | null, lng: number | null) => ({
   id,
@@ -187,7 +187,7 @@ describe("GET /api/map-items", () => {
   }
 
   it("一覧と同じ条件・同じ候補集合を使う（A13）", async () => {
-    for (const q of ["", "?rain=ok", "?saved=true", "?category=animals", "?category=make&include_unknown=true"]) {
+    for (const q of ["", "?rain=ok", "?saved=true", "?category=animals", "?category=make&include_hidden=true", "?distance=30"]) {
       const body = await map(q);
       const ids = body.venues.flatMap((v) => v.items.map((i) => i.id));
       const list = await listIds(q);
@@ -231,6 +231,17 @@ describe("GET /api/map-items", () => {
     const body = await map();
     const park = body.venues.find((v) => v.place.id === "pl-sample-park");
     expect(park?.items.length).toBe(41);
+  });
+
+  it("興味なしは件数だけ返し、含めるとピンに加わる", async () => {
+    await send("PUT", "/api/hidden/it-park-spot");
+    const before = await map();
+    expect(before).toMatchObject({ total: 6, hidden_count: 1 });
+    expect(before.venues.map((v) => v.place.id)).not.toContain("pl-sample-park");
+    const after = await map("?include_hidden=true");
+    expect(after).toMatchObject({ total: 7, hidden_count: 1 });
+    expect(after.venues.map((v) => v.place.id)).toContain("pl-sample-park");
+    expect((await map("?category=make")).hidden_count).toBe(0);
   });
 
   it("不正な条件は 400", async () => {

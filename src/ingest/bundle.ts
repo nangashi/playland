@@ -18,6 +18,7 @@ import { isReading, READING_ERROR } from "../domain/textMatch";
 /**
  * 登録用 JSON（LLM が作り、固定コードが検証・登録する）の形。
  * 不明は unknown / null のまま出す。推測で埋めない。
+ * 雨の日（rain_policy）だけは必ず決める（公式の記載がなければ施設の種類から。決め方は SKILL.md）。
  */
 
 const isoDateTime = z.iso.datetime({ offset: true });
@@ -140,9 +141,18 @@ export type BundleValidation =
   | { ok: false; bundle: null; formatErrors: string[] }
   | { ok: false; bundle: Bundle; issues: CandidateIssues[] };
 
+/** 雨の日の根拠がないときの直し方（unknown に戻させない） */
+export const RAIN_EVIDENCE_HINT =
+  "判断に使った公式ページの記載を書いてください（施設の種類から決めた場合はその旨も）";
+
 /** 判定を「不明」以外にするときに必要な根拠の項目 */
-const EVIDENCE_RULES: { field: string; needed: (c: Candidate) => boolean; label: string }[] = [
-  { field: "item.rain_policy", needed: (c) => c.item.rain_policy !== "unknown", label: "雨天対応" },
+const EVIDENCE_RULES: { field: string; needed: (c: Candidate) => boolean; label: string; hint?: string }[] = [
+  {
+    field: "item.rain_policy",
+    needed: (c) => c.item.rain_policy !== "unknown",
+    label: "雨天対応",
+    hint: RAIN_EVIDENCE_HINT,
+  },
   {
     field: "item.age",
     needed: (c) => c.item.age_min_kind !== "unknown" || c.item.age_max_kind !== "unknown",
@@ -205,10 +215,13 @@ export function validateBundle(input: unknown): BundleValidation {
     const evidenceFields = new Set(c.evidence.map((e) => e.field.replace(/\[\d+\]$/, "")));
     for (const rule of EVIDENCE_RULES) {
       if (rule.needed(c) && !evidenceFields.has(rule.field)) {
-        errors.push(`${rule.label}の判定に根拠（evidence.field=${rule.field}）がありません。根拠がなければ unknown にしてください`);
+        errors.push(`${rule.label}の判定に根拠（evidence.field=${rule.field}）がありません。${rule.hint ?? "根拠がなければ unknown にしてください"}`);
       }
     }
 
+    if (item.rain_policy === "unknown") {
+      warnings.push("雨の日（rain_policy）が決まっていません。このままでは公開できません");
+    }
     if (item.title_reading === null) {
       warnings.push("候補名の読み（title_reading）が未記入です。あとで enrich か管理画面で補えます");
     }

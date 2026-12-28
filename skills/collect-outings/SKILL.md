@@ -20,6 +20,7 @@ description: 家族向けお出かけ発見アプリ（playland）の候補（�
 - `localhost`・社内ネットワーク・クラウドのメタデータ用アドレスを取得しない。
 - 家族の情報（お気に入り・プロフィール・子どもの名前・自宅の住所や座標）を読まない・書かない・検索に使わない。照合に使うのは `export-known` の出力だけ。
 - **不明は不明のまま** `unknown` / `null` にする。推測で埋めない。未確認を `false`・0円・0分にしない。
+  例外は **雨の日（`rain_policy`）** だけで、必ず `ok` / `conditional` / `not_suitable` のどれかに決める（決め方は「判断のルール」）。
 - 座標・Google の Place ID を生成しない。元ページに座標が書かれている場合だけ `position_source: "source_page"` で入れる。
 - 根拠（evidence）は元ページの **短い引用**（300 文字以内）。記事を全文転載しない。
 - 確認待ちでの登録（`run`）は親の承認を待たずに実行してよい。**公開は親が確認画面で行う**（あなたは公開しない）。
@@ -80,11 +81,11 @@ pnpm ingest sources                       # 収集元（config/sources.yaml）
 | `item.title_reading` | 候補名（`item.title`）の読みを **ひらがな** で（長音「ー」・空白は可。カタカナ・英字・数字は読みに直す）。管理画面の検索用で、根拠は不要。読みに自信がなければ `null` にして `needs_review` に「読みが不明」と書く（未記入は検証で警告になるが登録はできる） |
 | `item.child_description` | 一覧に出る紹介文（120 文字以内・通常の漢字かな交じり）。ページに書かれている内容に基づく |
 | `item.tag_ids` | `pnpm ingest tags` の ID だけ。合うものがなければ `suggested_tags` に提案を書く。判定したら `*_tags_status: "assessed"` |
-| `item.rain_policy` | **目的の遊び・体験を雨でもできるか**。屋外中心なら屋内部分が少しあっても `ok` にしない。「雨天決行」は「濡れずに遊べる」ではない。根拠がなければ `unknown` |
+| `item.rain_policy` | **目的の遊び・体験を雨でもできるか**。屋外中心なら屋内部分が少しあっても `ok` にしない。「雨天決行」は「濡れずに遊べる」ではない。**必ず `ok` / `conditional` / `not_suitable` のどれかに決める**（`unknown` のままでは公開できず、検証で警告になる）。公式サイトに雨の日の記載がなければ施設の種類から、屋内中心なら `ok`、屋外中心なら `not_suitable`、混ざっていれば `conditional` とし、迷うときは厳しいほう（`ok` より `conditional`、`conditional` より `not_suitable`）にする |
 | 年齢 | 施設が定めた利用資格だけを `age_*` に。「6歳以上」は下限 value・上限 `none`。上限の記載がなければ `unknown`（`none` にしない）。学年・身長・居住地などは原文を `eligibility_raw_text` に |
 | おすすめ年齢 | 楽しめそうな目安は `recommended_age_*`（参加資格ではない） |
 | 予約・料金 | 分かるものだけ。予約方法・条件は `reservation_note` に原文で |
-| `evidence` | 不明以外にした判定には根拠が必須: `item.rain_policy` / `item.age` / `item.eligibility`（同伴）/ `item.reservation` / `item.price` |
+| `evidence` | 不明以外にした判定には根拠が必須: `item.rain_policy` / `item.age` / `item.eligibility`（同伴）/ `item.reservation` / `item.price`。`item.rain_policy` には判断に使った公式ページの記載を書き、施設の種類から決めた場合はその旨も書く（例:「館内に遊具が30種類あります。（雨の日の記載なし。屋内中心の施設のため）」） |
 | `needs_review` | 迷った点・矛盾・確認できなかった点を親向けに書く |
 
 ### 5. 写真の候補を挙げる
@@ -175,6 +176,7 @@ pnpm ingest photos-fetch <photos>.json --target local   # 写真を取得して�
    | `item_id` / `version` | `incomplete.json` の値をそのまま。版が変わっていたら登録されない（書き出し直す） |
    | `source.source_id` | 公式ページは `official-site`、親が渡した URL は `parent_url` |
    | `item` | 分かった項目だけを書く。**分からない項目は `unknown` にせず省略する**。項目の意味は上の「判断のルール」と同じ |
+   | `item.rain_policy` | `missing` に `rain_policy` があれば **省略せず、必ず `ok` / `conditional` / `not_suitable` のどれかを書く**。決め方と根拠の書き方は「判断のルール」と同じ（公式の記載がなければ施設の種類から決め、迷うときは厳しいほう） |
    | `item.title_reading` | `missing` に `title_reading` があれば、候補名の読みをひらがなで（既存の候補の読みの埋め戻し。ルールは「判断のルール」と同じ・根拠は不要）。自信がなければ省略して `needs_review` に書く |
    | タグ | `facility_tag_ids` / `experience_tag_ids`。書いた分類は「判定済み」になる（該当なしなら空配列）。未判定の分類だけが対象 |
    | `place.address_text` | 場所の住所が空欄のときだけ。公式のアクセスページの記載。座標は書かない（あとで geocode） |

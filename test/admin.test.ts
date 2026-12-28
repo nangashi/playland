@@ -660,13 +660,13 @@ describe("場所と移動の編集", () => {
     expect(res.status).toBe(200);
     expect(((await res.json()) as AdminSettingsResponse).origin_version).toBe(settings.origin_version + 1);
 
-    const list: ItemListResponse = await (await get("/api/items?modes=bicycle&include_unknown=true")).json();
+    const list: ItemListResponse = await (await get("/api/items?modes=bicycle")).json();
     expect(list.items.map((i) => i.id)).not.toContain("it-park-spot");
     const detail: ItemDetailResponse = await (await get("/api/items/it-park-spot")).json();
     expect(detail.travel?.find((v) => v.mode === "bicycle")).toMatchObject({ estimate: null, stale_only: true });
   });
 
-  it("自宅を設定すると場所ごとの距離を保存し、日帰り・旅行で絞り込める。ピンを動かすと計算し直す", async () => {
+  it("自宅を設定すると場所ごとの距離を保存し、近さで絞り込める。ピンを動かすと計算し直す", async () => {
     const headers = await parentLogin();
     const settings: AdminSettingsResponse = await (await get("/api/admin/settings", { headers })).json();
     await sendJson("PATCH", "/api/admin/settings", { version: settings.version, origin_latitude: 35.68, origin_longitude: 139.76 }, headers);
@@ -675,15 +675,15 @@ describe("場所と移動の編集", () => {
     const gym: AdminPlaceResponse = await (await get("/api/admin/places/pl-sample-gym", { headers })).json();
     expect(gym.place.home_distance_km).toBeNull();
 
-    const dayTrip: ItemListResponse = await (await get("/api/items?trip=day_trip")).json();
-    expect(dayTrip.items.map((i) => i.id)).toContain("it-science-spot");
-    expect(dayTrip.items.every((i) => i.trip === "day_trip")).toBe(true);
+    const near: ItemListResponse = await (await get("/api/items?distance=10")).json();
+    expect(near.items.map((i) => i.id)).toContain("it-science-spot");
+    expect(near.items.map((i) => i.id)).not.toContain("it-gym-spot");
 
-    // 北へ緯度 1 度（約 111km）動かすと旅行になる
+    // 北へ緯度 1 度（約 111km）動かすと 100km より遠くなる
     const res = await sendJson("PATCH", "/api/admin/places/pl-sample-science", { version: 1, latitude: 36.68, longitude: 139.76 }, headers);
     expect(res.status).toBe(200);
-    const trip: ItemListResponse = await (await get("/api/items?trip=trip")).json();
-    expect(trip.items.map((i) => i.id)).toEqual(["it-science-spot"]);
+    const far: ItemListResponse = await (await get("/api/items?distance=over100")).json();
+    expect(far.items.map((i) => i.id)).toEqual(["it-science-spot"]);
   });
 
   it("一般の設定 API と監査ログに自宅の座標を出さない（A21）", async () => {

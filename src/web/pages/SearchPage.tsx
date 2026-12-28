@@ -1,18 +1,20 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { Link, useLoaderData, useSearchParams, type LoaderFunctionArgs } from "react-router";
+import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useLoaderData, useNavigation, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import type { ItemCard as ItemCardData, MapItemsResponse } from "../../domain/api";
 import { fetchItems, fetchMapItems, fetchSettings } from "../api";
 import { AppTitle } from "../components/AppTitle";
 import { FilterBar } from "../components/FilterBar";
+import { HidePendingContext } from "../components/HideButton";
 import { ItemCard } from "../components/ItemCard";
 import { MainTabs } from "../components/MainTabs";
+import { addEdit, applyEdits, loadList, pagesWithoutHidden, type CardChange, type CardEdits } from "../searchList";
 import {
   activeConditions,
   CLEARED,
   MAX_PAGES,
   mapViewKey,
   readSearchState,
-  toApiParams,
+  targetSearchState,
   toMapApiParams,
   writeSearchState,
   type SearchState,
@@ -26,152 +28,172 @@ export async function searchLoader({ request }: LoaderFunctionArgs) {
   const settings = await fetchSettings(request.signal);
   if (state.view === "map") {
     const map = await fetchMapItems(toMapApiParams(state), request.signal);
-    return { state, settings, items: [] as ItemCardData[], total: map.total, map };
+    return {
+      state,
+      settings,
+      items: [] as ItemCardData[],
+      total: map.total,
+      visibleTotal: state.includeHidden ? map.total - map.hidden_count : map.total,
+      hiddenCount: map.hidden_count,
+      pages: 1,
+      map,
+    };
   }
-  // 「もっと見る」で読んだページも含めて取り直すことで、詳細から戻ったときに同じ一覧になる
-  const results = await Promise.all(
-    Array.from({ length: state.pages }, (_, i) => fetchItems(toApiParams(state, i), request.signal)),
-  );
-  return {
-    state,
-    settings,
-    items: results.flatMap((r) => r.items),
-    total: results[0]?.total ?? 0,
-    map: null as MapItemsResponse | null,
-  };
+  const list = await loadList(state, (params) => fetchItems(params, request.signal));
+  return { state, settings, ...list, map: null };
 }
 
 export function SearchPage() {
   const data = useLoaderData<typeof searchLoader>();
   const { state } = data;
-  const [, setSearchParams] = useSearchParams();
-  const [items, setItems] = useState<ItemCardData[]>(data.items);
-  const [map, setMap] = useState(data.map);
-  useEffect(() => setItems(data.items), [data.items]);
-  useEffect(() => setMap(data.map), [data.map]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigation = useNavigation();
+  const target = targetSearchState(navigation.location, searchParams);
+  const [edits, setEdits] = useState<CardEdits | null>(null);
+  const { items, map, hiddenCount } = useMemo(() => applyEdits(data, edits), [data, edits]);
+  // 保存の失敗で元に戻すときなど、あとから呼ばれても今のデータに重ねる
+  const latestData = useRef(data);
+  useEffect(() => {
+    latestData.current = data;
+  }, [data]);
+  const [pendingHides, setPendingHides] = useState(0);
+  const [notifyPending] = useState(() => (delta: number) => setPendingHides((n) => n + delta));
+  // 読み込み中と、興味なしの保存中は読み直さない（保存前の値で件数や並びが巻き戻らないように）
+  const reloadDisabled = navigation.state !== "idle" || pendingHides > 0;
 
   function update(next: Partial<SearchState>, options: { keepPages?: boolean } = {}) {
-    const merged = { ...state, ...next, pages: options.keepPages ? (next.pages ?? state.pages) : 1 };
+    const merged = { ...target, ...next, pages: options.keepPages ? (next.pages ?? target.pages) : 1 };
     setSearchParams(writeSearchState(merged), { replace: options.keepPages, preventScrollReset: options.keepPages });
   }
 
   // 保存・興味なしを変えても、その場ではカードを消さない（押した場所から消えないように）
-  function patchItem(itemId: string, change: Partial<ItemCardData>) {
-    const patch = (item: ItemCardData) => (item.id === itemId ? { ...item, ...change } : item);
-    setItems((current) => current.map(patch));
-    setMap((current) =>
-      current ? { ...current, venues: current.venues.map((v) => ({ ...v, items: v.items.map(patch) })) } : current,
-    );
+  function patchItem(itemId: string, change: CardChange) {
+    setEdits((current) => addEdit(current, latestData.current, itemId, change));
   }
   const onSavedChange = (itemId: string, saved: boolean) => patchItem(itemId, { saved });
   const onHiddenChange = (itemId: string, hidden: boolean) => patchItem(itemId, { hidden });
 
   const conditions = activeConditions(state);
-  const hasMore = items.length < data.total && state.pages < MAX_PAGES;
-  const firstUnknown = items.findIndex((i) => !i.hidden && i.unknown.length > 0);
-  const firstHidden = items.findIndex((i) => i.hidden);
+  const readAllVisible = items.length >= data.visibleTotal;
+  const hasMore = items.length < data.total && data.pages < MAX_PAGES;
+
+  // 読み込み済みの一覧・地図とスクロール位置を保ったまま、末尾（地図ではピン）に足す・外す
+  const hiddenToggle = (state.includeHidden ? data.hiddenCount : hiddenCount) > 0 && (
+    <button
+      type="button"
+      className="more-button hidden-toggle"
+      disabled={reloadDisabled}
+      aria-expanded={state.includeHidden}
+      onClick={() =>
+        update(
+          state.includeHidden
+            ? { includeHidden: false, pages: pagesWithoutHidden(data.visibleTotal) }
+            : { includeHidden: true },
+          { keepPages: true },
+        )
+      }
+    >
+      {state.includeHidden ? "興味なしにした候補を隠す" : `興味なしにした候補も見る（${hiddenCount}件）`}
+    </button>
+  );
+  const renderCard = (item: ItemCardData) => (
+    <div key={item.id} className="card-slot">
+      <ItemCard item={item} onSavedChange={onSavedChange} onHiddenChange={onHiddenChange} />
+    </div>
+  );
 
   return (
-    <main className="page">
-      <header className="topbar">
-        <AppTitle />
-        <MainTabs />
-        <Link to="/admin" className="topbar-link">
-          管理
-        </Link>
-      </header>
+    <HidePendingContext value={notifyPending}>
+      <main className="page">
+        <header className="topbar">
+          <AppTitle />
+          <MainTabs />
+          <Link to="/admin" className="topbar-link">
+            管理
+          </Link>
+        </header>
 
-      <FilterBar state={state} settings={data.settings} onChange={update} />
+        <FilterBar state={target} settings={data.settings} onChange={update} />
 
-      <div className="result-bar">
-        <div className="result-count">
-          <span aria-live="polite">
-            <strong>{data.total}</strong> 件
-          </span>
-          <label className="inline-check" title="雨・移動・距離などの情報が未登録で、条件に合うか分からない候補も後ろに表示します">
-            <input
-              type="checkbox"
-              checked={state.includeUnknown}
-              onChange={(e) => update({ includeUnknown: e.target.checked })}
-            />
-            不明も表示
-          </label>
-          <label className="inline-check" title="家族で「興味なし」にした候補も後ろに表示します">
-            <input
-              type="checkbox"
-              checked={state.includeHidden}
-              onChange={(e) => update({ includeHidden: e.target.checked })}
-            />
-            興味なしも表示
-          </label>
-          {(conditions.length > 0 || state.includeUnknown || state.includeHidden) && (
-            <button type="button" className="text-button" onClick={() => update(CLEARED)}>
-              条件をクリア
-            </button>
-          )}
-        </div>
-        <div className="view-toggle" role="group" aria-label="表示形式">
-          <button
-            type="button"
-            className={state.view === "list" ? "is-active" : ""}
-            aria-pressed={state.view === "list"}
-            onClick={() => update({ view: "list" })}
-          >
-            リスト
-          </button>
-          <button
-            type="button"
-            className={state.view === "map" ? "is-active" : ""}
-            aria-pressed={state.view === "map"}
-            onClick={() => update({ view: "map" })}
-          >
-            地図
-          </button>
-        </div>
-      </div>
-
-      {data.total === 0 ? (
-        <EmptyResult state={state} onChange={update} />
-      ) : state.view === "map" && map ? (
-        <>
-          <MapNotes map={map} onShowList={() => update({ view: "list" })} />
-          <MapBoundary onShowList={() => update({ view: "list" })}>
-            <Suspense fallback={<div className="map map-loading">地図を読み込んでいます…</div>}>
-              <MapView
-                venues={map.venues}
-                viewKey={mapViewKey(state)}
-                onSavedChange={onSavedChange}
-                onHiddenChange={onHiddenChange}
-              />
-            </Suspense>
-          </MapBoundary>
-        </>
-      ) : (
-        <>
-          <div className="card-list">
-            {items.map((item, index) => (
-              <div key={item.id} className="card-slot">
-                {index === firstUnknown && <h2 className="group-heading">条件に合うか不明な候補</h2>}
-                {index === firstHidden && <h2 className="group-heading">興味なしにした候補</h2>}
-                <ItemCard item={item} onSavedChange={onSavedChange} onHiddenChange={onHiddenChange} />
-              </div>
-            ))}
+        <div className="result-bar">
+          <div className="result-count">
+            <span aria-live="polite">
+              <strong>{data.visibleTotal}</strong> 件
+            </span>
+            {(conditions.length > 0 || state.includeHidden) && (
+              <button type="button" className="text-button" onClick={() => update(CLEARED)}>
+                条件をクリア
+              </button>
+            )}
           </div>
-          {hasMore && (
+          <div className="view-toggle" role="group" aria-label="表示形式">
             <button
               type="button"
-              className="more-button"
-              onClick={() => update({ pages: state.pages + 1 }, { keepPages: true })}
+              className={state.view === "list" ? "is-active" : ""}
+              aria-pressed={state.view === "list"}
+              onClick={() => update({ view: "list" })}
             >
-              もっと見る（残り {data.total - items.length} 件）
+              リスト
             </button>
-          )}
-          {items.length < data.total && !hasMore && (
-            <p className="result-note">{items.length} 件まで表示しています。条件を絞ってください。</p>
-          )}
-        </>
-      )}
-    </main>
+            <button
+              type="button"
+              className={state.view === "map" ? "is-active" : ""}
+              aria-pressed={state.view === "map"}
+              onClick={() => update({ view: "map" })}
+            >
+              地図
+            </button>
+          </div>
+        </div>
+
+        {data.visibleTotal === 0 && <EmptyResult state={state} hasHidden={hiddenCount > 0} onChange={update} />}
+
+        {state.view === "map" ? (
+          <>
+            {hiddenToggle}
+            {map && data.total > 0 && (
+              <>
+                <MapNotes map={map} onShowList={() => update({ view: "list" })} />
+                <MapBoundary onShowList={() => update({ view: "list" })}>
+                  <Suspense fallback={<div className="map map-loading">地図を読み込んでいます…</div>}>
+                    <MapView
+                      venues={map.venues}
+                      viewKey={mapViewKey(state)}
+                      onSavedChange={onSavedChange}
+                      onHiddenChange={onHiddenChange}
+                    />
+                  </Suspense>
+                </MapBoundary>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="card-list">{items.slice(0, data.visibleTotal).map(renderCard)}</div>
+            {readAllVisible && hiddenToggle}
+            {items.length > data.visibleTotal && (
+              <>
+                <h2 className="group-heading">興味なしにした候補</h2>
+                <div className="card-list">{items.slice(data.visibleTotal).map(renderCard)}</div>
+              </>
+            )}
+            {hasMore && (
+              <button
+                type="button"
+                className="more-button"
+                disabled={reloadDisabled}
+                onClick={() => update({ pages: data.pages + 1 }, { keepPages: true })}
+              >
+                もっと見る（残り {(readAllVisible ? data.total : data.visibleTotal) - items.length} 件）
+              </button>
+            )}
+            {items.length < data.total && !hasMore && (
+              <p className="result-note">{items.length} 件まで表示しています。条件を絞ってください。</p>
+            )}
+          </>
+        )}
+      </main>
+    </HidePendingContext>
   );
 }
 
@@ -223,9 +245,21 @@ class MapBoundary extends Component<{ children: ReactNode; onShowList: () => voi
 }
 
 /** 条件を勝手に外さず、どれを外すかを選べるようにする */
-function EmptyResult({ state, onChange }: { state: SearchState; onChange: (next: Partial<SearchState>) => void }) {
+function EmptyResult({
+  state,
+  hasHidden,
+  onChange,
+}: {
+  state: SearchState;
+  hasHidden: boolean;
+  onChange: (next: Partial<SearchState>) => void;
+}) {
   const conditions = activeConditions(state);
-  if (conditions.length === 0) return <p className="empty">まだ候補が登録されていません。</p>;
+  if (conditions.length === 0) {
+    return (
+      <p className="empty">{hasHidden ? "候補はすべて興味なしにしています。" : "まだ候補が登録されていません。"}</p>
+    );
+  }
   return (
     <div className="empty">
       <p>条件に合う候補がありません。外す条件を選んでください。</p>
@@ -235,11 +269,6 @@ function EmptyResult({ state, onChange }: { state: SearchState; onChange: (next:
             「{c.label}」を外す
           </button>
         ))}
-        {!state.includeUnknown && (
-          <button type="button" className="chip" onClick={() => onChange({ includeUnknown: true })}>
-            情報が不明なものも表示
-          </button>
-        )}
       </div>
     </div>
   );

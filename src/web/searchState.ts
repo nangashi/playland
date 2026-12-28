@@ -1,7 +1,6 @@
-import { transportModes, type TransportMode } from "../domain/model";
-import { tripLabel } from "../domain/labels";
+import { distanceLabel } from "../domain/labels";
 import { DEFAULT_PAGE_SIZE, MAX_QUERY_LENGTH } from "../domain/search";
-import { tripKinds, type TripKind } from "../domain/trip";
+import { distanceFilters, type DistanceFilter } from "../domain/trip";
 import { CATEGORIES, getCategory } from "../domain/tags";
 
 /**
@@ -13,14 +12,11 @@ export interface SearchState {
   category: string | null;
   /** 家族で保存したものだけ */
   saved: boolean;
-  /** 雨の日でも遊べる */
+  /** 雨の日でも遊べる（一部だけ遊べるものを含む） */
   rainOk: boolean;
-  modes: TransportMode[];
-  maxMinutes: number | null;
-  /** 自宅からの距離で分けた日帰り・旅行 */
-  trip: TripKind | null;
-  includeUnknown: boolean;
-  /** 家族で「興味なし」にしたものも表示する */
+  /** 近さ（自宅からの直線距離） */
+  near: DistanceFilter | null;
+  /** 家族で「興味なし」にしたものも最後に表示する */
   includeHidden: boolean;
   /** 文字列検索（名前・読み・場所・住所）。空文字は指定なし */
   query: string;
@@ -28,31 +24,44 @@ export interface SearchState {
 }
 
 export const MAX_PAGES = 20;
-export const MINUTE_CHOICES = [20, 30, 45, 60, 90] as const;
 
+/** 以前の URL の trip（日帰り・旅行）の読み替え。near があれば使わない */
+const LEGACY_TRIP: ReadonlyMap<string, DistanceFilter> = new Map([
+  ["day_trip", "100"],
+  ["trip", "over100"],
+]);
+
+function readNear(params: URLSearchParams): DistanceFilter | null {
+  const near = params.get("near");
+  if (near === null) return LEGACY_TRIP.get(params.get("trip") ?? "") ?? null;
+  return distanceFilters.find((d) => d === near) ?? null;
+}
+
+/** 画面の URL を読む。画面にない条件（以前の modes・max・unknown、なくしたカテゴリ）は無視する */
 export function readSearchState(params: URLSearchParams): SearchState {
-  const list = (key: string) => (params.get(key) ?? "").split(",").filter((v) => v.length > 0);
-  const int = (key: string) => {
-    const n = Number.parseInt(params.get(key) ?? "", 10);
-    return Number.isFinite(n) ? n : null;
-  };
   const cat = params.get("cat");
-  const max = int("max");
-  const pages = int("pages") ?? 1;
-  const trip = params.get("trip");
+  const pages = Number.parseInt(params.get("pages") ?? "", 10) || 1;
   return {
     view: params.get("view") === "map" ? "map" : "list",
     category: cat && getCategory(cat) ? cat : null,
     saved: params.get("saved") === "1",
     rainOk: params.get("rain") === "1",
-    modes: list("modes").filter((m): m is TransportMode => (transportModes as readonly string[]).includes(m)),
-    maxMinutes: max !== null && max > 0 ? max : null,
-    trip: (tripKinds as readonly (string | null)[]).includes(trip) ? (trip as TripKind) : null,
-    includeUnknown: params.get("unknown") === "1",
+    near: readNear(params),
     includeHidden: params.get("hidden") === "1",
     query: normalizeQueryInput(params.get("q") ?? ""),
     pages: Math.min(Math.max(pages, 1), MAX_PAGES),
   };
+}
+
+/**
+ * 次の操作の土台にする条件。読み込み中なら遷移先、そうでなければ今の URL から読む
+ * （読み込み中に続けて条件を押しても、先の操作が消えないように）。
+ */
+export function targetSearchState(
+  navigating: { pathname: string; search: string } | undefined,
+  current: URLSearchParams,
+): SearchState {
+  return readSearchState(navigating?.pathname === "/search" ? new URLSearchParams(navigating.search) : current);
 }
 
 export function writeSearchState(state: SearchState): URLSearchParams {
@@ -61,10 +70,7 @@ export function writeSearchState(state: SearchState): URLSearchParams {
   if (state.category) p.set("cat", state.category);
   if (state.saved) p.set("saved", "1");
   if (state.rainOk) p.set("rain", "1");
-  if (state.modes.length > 0) p.set("modes", state.modes.join(","));
-  if (state.maxMinutes !== null) p.set("max", String(state.maxMinutes));
-  if (state.trip) p.set("trip", state.trip);
-  if (state.includeUnknown) p.set("unknown", "1");
+  if (state.near) p.set("near", state.near);
   if (state.includeHidden) p.set("hidden", "1");
   if (state.query) p.set("q", state.query);
   if (state.view === "list" && state.pages > 1) p.set("pages", String(state.pages));
@@ -76,15 +82,12 @@ export function toApiParams(state: SearchState, page: number): URLSearchParams {
   const p = new URLSearchParams({
     saved: String(state.saved),
     rain: state.rainOk ? "ok" : "any",
-    include_unknown: String(state.includeUnknown),
     include_hidden: String(state.includeHidden),
     limit: String(DEFAULT_PAGE_SIZE),
     offset: String(page * DEFAULT_PAGE_SIZE),
   });
   if (state.category) p.set("category", state.category);
-  if (state.modes.length > 0) p.set("modes", state.modes.join(","));
-  if (state.maxMinutes !== null) p.set("max_minutes", String(state.maxMinutes));
-  if (state.trip) p.set("trip", state.trip);
+  if (state.near) p.set("distance", state.near);
   if (state.query) p.set("q", state.query);
   return p;
 }
@@ -119,11 +122,8 @@ export function activeConditions(state: SearchState): ActiveCondition[] {
     out.push({ label: CATEGORIES.find((c) => c.id === state.category)?.label ?? "カテゴリ", reset: { category: null } });
   }
   if (state.saved) out.push({ label: "保存済み", reset: { saved: false } });
-  if (state.rainOk) out.push({ label: "雨の日でも遊べる", reset: { rainOk: false } });
-  if (state.modes.length > 0 || state.maxMinutes !== null) {
-    out.push({ label: "移動", reset: { modes: [], maxMinutes: null } });
-  }
-  if (state.trip) out.push({ label: tripLabel[state.trip], reset: { trip: null } });
+  if (state.rainOk) out.push({ label: "雨の日", reset: { rainOk: false } });
+  if (state.near) out.push({ label: distanceLabel[state.near], reset: { near: null } });
   return out;
 }
 
@@ -131,10 +131,7 @@ export const CLEARED: Partial<SearchState> = {
   category: null,
   saved: false,
   rainOk: false,
-  modes: [],
-  maxMinutes: null,
-  trip: null,
-  includeUnknown: false,
+  near: null,
   includeHidden: false,
   query: "",
 };

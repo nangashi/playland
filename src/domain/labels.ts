@@ -7,8 +7,7 @@ import type {
   SiblingRule,
   TransportMode,
 } from "./model";
-import type { UnknownReason } from "./search";
-import type { TripKind } from "./trip";
+import type { DistanceFilter, TripKind } from "./trip";
 
 /** 画面の表記。内部の値と画面の表現を分ける */
 
@@ -17,6 +16,19 @@ export const rainLabel: Record<RainPolicy, string> = {
   conditional: "雨は条件付き",
   not_suitable: "雨の日は不向き",
   unknown: "雨天：不明",
+};
+
+/** 家族のカードに出す雨の印（向かない・未定は出さない） */
+export const rainCardLabel: Partial<Record<RainPolicy, string>> = {
+  ok: "雨でも遊べる",
+  conditional: "雨でも一部遊べる",
+};
+
+/** 家族の詳細画面の「雨の日」（未定は行ごと出さない） */
+export const rainDetailLabel: Partial<Record<RainPolicy, string>> = {
+  ok: "遊べる",
+  conditional: "一部遊べる",
+  not_suitable: "向かない",
 };
 
 export const modeLabel: Record<TransportMode, string> = {
@@ -31,11 +43,11 @@ export const modeShortLabel: Record<TransportMode, string> = {
   bicycle: "自転車",
 };
 
-export const unknownReasonLabel: Record<UnknownReason, string> = {
-  category: "カテゴリ",
-  rain: "雨天対応",
-  travel: "移動時間",
-  trip: "距離",
+export const distanceLabel: Record<DistanceFilter, string> = {
+  "10": "10km以内",
+  "30": "30km以内",
+  "100": "100km以内",
+  over100: "100kmより遠い",
 };
 
 export const tripLabel: Record<TripKind, string> = {
