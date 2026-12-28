@@ -144,7 +144,7 @@ describe("retag-preview", () => {
       added: ["rides"],
       removed: ["vehicles"],
       categories_before: ["active", "nature", "animals"],
-      categories_after: ["active", "nature", "attractions", "animals"],
+      categories_after: ["active", "nature", "animals"],
     });
     expect(gym).toMatchObject({ status: "update", added: [], removed: ["vehicles"] });
     expect(summary).toEqual({

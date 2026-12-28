@@ -51,6 +51,29 @@ describe("validate（DB を見ない検証）", () => {
     for (const label of ["雨天対応", "対象年齢", "予約", "料金"]) expect(errors).toMatch(label);
   });
 
+  it("雨の日が未定なら公開できないと警告する（エラーにはしない）", () => {
+    const r = validateBundle(sample);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    for (const i of r.issues) expect(i.warnings.join()).not.toMatch(/公開できません/);
+
+    const b = clone();
+    b.candidates[1]!.item.rain_policy = "unknown";
+    const unknown = validateBundle(b);
+    expect(unknown.ok).toBe(true);
+    if (!unknown.ok) return;
+    expect(unknown.issues[1]!.warnings.join()).toMatch(/雨の日.*このままでは公開できません/);
+    expect(unknown.issues[0]!.warnings.join()).not.toMatch(/公開できません/);
+  });
+
+  it("雨の日の根拠がないときは、unknown に戻すよう勧めない", () => {
+    const b = clone();
+    b.candidates[1]!.evidence = [];
+    expect(errorsOf(b)).toHaveLength(1);
+    expect(errorsOf(b).join()).toMatch(/施設の種類/);
+    expect(errorsOf(b).join()).not.toMatch(/unknown/);
+  });
+
   it("出どころのない座標（推測）を拒否", () => {
     const b = clone();
     Object.assign(b.candidates[1]!.place, { latitude: 35.1, longitude: 139.1, position_accuracy: "exact" });
@@ -287,7 +310,7 @@ describe("apply（登録）", () => {
     }
   });
 
-  it("新しい場所には、登録時に自宅からの距離を保存する（日帰り・旅行の判定用）", async () => {
+  it("新しい場所には、登録時に自宅からの距離を保存する（近さの判定用）", async () => {
     await env.DB.prepare("UPDATE family_settings SET origin_latitude = 35.68, origin_longitude = 139.76 WHERE id = 1").run();
     const b = clone();
     Object.assign(b.candidates[1]!.place, {
@@ -305,11 +328,11 @@ describe("apply（登録）", () => {
       .first<{ home_distance_km: number | null }>();
     expect(row?.home_distance_km).toBe(111.2);
     await publishDrafts();
-    const detail: ItemDetailResponse = await (await get(`/api/items/${itemId}`)).json();
-    expect(detail.trip).toBe("trip");
-    // 座標のない場所は距離なし
-    const noCoords: ItemDetailResponse = await (await get(`/api/items/${r.outcomes[0]!.item_id}`)).json();
-    expect(noCoords.trip).toBeNull();
+    // 座標のない場所は距離がなく、近さの条件に合わない
+    const far: ItemListResponse = await (await get("/api/items?distance=over100")).json();
+    expect(far.items.map((i) => i.id)).toEqual([itemId]);
+    const near: ItemListResponse = await (await get("/api/items?distance=100")).json();
+    expect(near.items.map((i) => i.id)).not.toContain(r.outcomes[0]!.item_id);
   });
 
   it("取り込んだ候補は一覧・保存でそのまま使える", async () => {

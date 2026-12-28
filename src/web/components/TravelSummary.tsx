@@ -8,7 +8,7 @@ import type { ModeView } from "../../domain/transport";
  */
 export function TravelSummary({ travel, matched }: { travel: ModeView[] | null; matched: TransportMode[] | null }) {
   if (travel === null) return null;
-  // 一覧では時間が登録されている手段だけを出す（未確認は詳細で）
+  // 一覧では時間が登録されている手段だけを出す
   const parts = travel
     .filter((v) => v.visible && v.estimate !== null)
     .map((v) => `${modeShortLabel[v.mode]} ${shortText(v)}`);

@@ -65,10 +65,17 @@ export function addressForQuery(address: string): string {
 
 const PREFECTURE = /^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/;
 
-/** 比較用：都道府県を除き、丁目・番地・号をハイフン区切りの算用数字にそろえる */
+/**
+ * 「○○郡」（住所の先頭、町村名の前）。国土地理院の検索結果は郡を省いて返すため、比べる前に除く。
+ * 名前に「郡」が入る市（郡山市・郡上市は前に文字がないので当たらない）と、市区町村名のあとの字「郡」は除かない。
+ */
+const COUNTY = /^(?!蒲郡市|小郡市|大和郡山市)(?:余市|高市|田村|[東西北]村山|[^市区町村郡]{1,4})郡(?=.+?[町村])/;
+
+/** 比較用：都道府県と郡を除き、丁目・番地・号をハイフン区切りの算用数字にそろえる */
 export function normalizeAddress(address: string): string {
   return addressForQuery(address)
     .replace(PREFECTURE, "")
+    .replace(COUNTY, "")
     .replace(/([一二三四五六七八九十]+)(?=丁目|番|号)/g, (d) => kanjiNumber(d))
     .replace(/丁目/g, "-")
     .replace(/番地?/g, "-")
@@ -78,9 +85,9 @@ export function normalizeAddress(address: string): string {
     .replace(/\s/g, "");
 }
 
-/** 市区町村（政令市の区を含む）の部分 */
+/** 市区町村（政令市の区を含む）の部分。名前の途中に市・町・村が入る町は、先に名前で当てる */
 function municipality(normalized: string): string {
-  return normalized.match(/^(.+?市.+?区|.+?[市区町村])/)?.[1] ?? normalized;
+  return normalized.match(/^(玉村町|上市町|下市町|余市町|大町町|.+?市.+?区|.+?[市区町村])/)?.[1] ?? normalized;
 }
 
 /**

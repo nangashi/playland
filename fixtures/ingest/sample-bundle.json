@@ -71,9 +71,12 @@
         "child_description": "大型の複合遊具がある丘の上の公園。",
         "tag_ids": ["park", "athletic"],
         "facility_tags_status": "assessed",
-        "experience_tags_status": "assessed"
+        "experience_tags_status": "assessed",
+        "rain_policy": "not_suitable"
       },
-      "evidence": []
+      "evidence": [
+        { "field": "item.rain_policy", "text": "丘の上に大型複合遊具があります。（雨の日の記載なし。屋外中心の公園のため）", "source_url": "https://example.com/city/parks" }
+      ]
     },
     {
       "source": {
@@ -88,8 +91,12 @@
         "title": "サンプル森林公園 じゃぶじゃぶ池",
         "child_description": "夏季だけ水が張られる浅い池。",
         "tag_ids": ["water_play"],
-        "experience_tags_status": "assessed"
+        "experience_tags_status": "assessed",
+        "rain_policy": "not_suitable"
       },
+      "evidence": [
+        { "field": "item.rain_policy", "text": "夏季に水遊びができる池です。（雨の日の記載なし。屋外の池のため）", "source_url": "https://example.com/city/parks/forest-pond" }
+      ],
       "needs_review": ["開放期間（夏季）の具体的な日付が書かれていない"]
     }
   ]

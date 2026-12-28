@@ -12,7 +12,7 @@ import {
 } from "../domain/model";
 import { TAGS } from "../domain/tags";
 import { isReading, READING_ERROR } from "../domain/textMatch";
-import { MAX_EVIDENCE_TEXT } from "./bundle";
+import { MAX_EVIDENCE_TEXT, RAIN_EVIDENCE_HINT } from "./bundle";
 
 /**
  * 既存の候補の補足。管理画面で追加した候補など、空欄（unknown / null / タグ未判定）が残っている候補を
@@ -260,8 +260,13 @@ export type EnrichValidation =
   | { ok: false; bundle: EnrichBundle; issues: EnrichIssues[] };
 
 /** 書いたら根拠が必要な項目 */
-const ENRICH_EVIDENCE_RULES: { field: string; needed: (u: EnrichUpdate) => boolean; label: string }[] = [
-  { field: "item.rain_policy", needed: (u) => u.item.rain_policy !== undefined, label: "雨天対応" },
+const ENRICH_EVIDENCE_RULES: { field: string; needed: (u: EnrichUpdate) => boolean; label: string; hint?: string }[] = [
+  {
+    field: "item.rain_policy",
+    needed: (u) => u.item.rain_policy !== undefined,
+    label: "雨天対応",
+    hint: RAIN_EVIDENCE_HINT,
+  },
   {
     field: "item.age",
     needed: (u) => u.item.age_min_kind !== undefined || u.item.age_max_kind !== undefined,
@@ -340,7 +345,7 @@ export function validateEnrichBundle(input: unknown): EnrichValidation {
     const evidenceFields = new Set(u.evidence.map((e) => e.field.replace(/\[\d+\]$/, "")));
     for (const rule of ENRICH_EVIDENCE_RULES) {
       if (rule.needed(u) && !evidenceFields.has(rule.field)) {
-        errors.push(`${rule.label}に根拠（evidence.field=${rule.field}）がありません。根拠がなければ省略してください`);
+        errors.push(`${rule.label}に根拠（evidence.field=${rule.field}）がありません。${rule.hint ?? "根拠がなければ省略してください"}`);
       }
     }
 

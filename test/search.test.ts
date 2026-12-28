@@ -1,6 +1,7 @@
 import { homeDistanceKm } from "../src/domain/trip";
 import { describe, expect, it } from "vitest";
 import { parseSearchQuery, searchItems, type SearchResult } from "../src/domain/search";
+import { CATEGORIES } from "../src/domain/tags";
 import { data, estimate, makeItem, pref, query } from "./factories";
 
 const ids = (r: SearchResult) => r.entries.map((e) => e.item.id);
@@ -60,6 +61,15 @@ describe("興味なし", () => {
     expect(ids(r)).toEqual(["b", "c", "a"]);
     expect(r.entries.map((e) => e.hidden)).toEqual([false, false, true]);
   });
+
+  it("含めないときも、条件に合う興味なしの数を返す（ページ分割の影響は受けない）", () => {
+    expect(searchItems(d, query())).toMatchObject({ total: 2, hidden_count: 1 });
+    expect(searchItems(d, query({ include_hidden: "true", limit: 1 }))).toMatchObject({ total: 3, hidden_count: 1 });
+    expect(searchItems(d, query({ saved: "true" }))).toMatchObject({ total: 0, hidden_count: 1 });
+    // 条件に合わない興味なしは数えない
+    expect(searchItems(d, query({ rain: "ok" })).hidden_count).toBe(0);
+    expect(searchItems(d, query({ q: "b" })).hidden_count).toBe(0);
+  });
 });
 
 describe("雨の日でも遊べる（A04）", () => {
@@ -72,14 +82,37 @@ describe("雨の日でも遊べる（A04）", () => {
     ],
   });
 
-  it("根拠のある ok だけ。条件付きは含めない", () => {
-    expect(ids(searchItems(d, query({ rain: "ok" })))).toEqual(["ok"]);
+  it("遊べる・一部遊べるの両方に一致し、向かない・未定は出さない", () => {
+    expect(ids(searchItems(d, query({ rain: "ok" })))).toEqual(["ok", "cond"]);
   });
 
-  it("不明を含めても ok 扱いにせず、理由付きで後ろに出す。不向き・条件付きは戻さない", () => {
-    const r = searchItems(d, query({ rain: "ok", include_unknown: "true" }));
-    expect(ids(r)).toEqual(["ok", "unk"]);
-    expect(r.entries[1]?.unknown).toEqual(["rain"]);
+  it("遊べる → 一部遊べるの順に並べ、それぞれの中は新着順。興味なしはその後ろ", () => {
+    const at = (day: number) => `2026-09-0${day}T00:00:00.000Z`;
+    const d2 = data({
+      items: [
+        makeItem("cond-new", { rain_policy: "conditional", created_at: at(9) }),
+        makeItem("ok-old", { rain_policy: "ok", created_at: at(1) }),
+        makeItem("cond-old", { rain_policy: "conditional", created_at: at(2) }),
+        makeItem("ok-new", { rain_policy: "ok", created_at: at(3) }),
+        makeItem("cond-hidden", { rain_policy: "conditional", created_at: at(9) }),
+        makeItem("ok-hidden", { rain_policy: "ok", created_at: at(8) }),
+        makeItem("unknown-hidden", { rain_policy: "unknown", created_at: at(9) }),
+        makeItem("ng-hidden", { rain_policy: "not_suitable", created_at: at(9) }),
+      ],
+      hidden: ["cond-hidden", "ok-hidden", "unknown-hidden", "ng-hidden"].map((item_id) => ({ item_id, created_at: at(9) })),
+    });
+    expect(ids(searchItems(d2, query({ rain: "ok", include_hidden: "true" })))).toEqual([
+      "ok-new",
+      "ok-old",
+      "cond-new",
+      "cond-old",
+      "ok-hidden",
+      "cond-hidden",
+    ]);
+    // 数えるのは条件に合うもの（遊べる・一部遊べる）だけ
+    expect(searchItems(d2, query({ rain: "ok" }))).toMatchObject({ total: 4, hidden_count: 2 });
+    // 選んでいないときは新着順のまま
+    expect(ids(searchItems(d2, query()))).toEqual(["cond-new", "ok-new", "cond-old", "ok-old"]);
   });
 });
 
@@ -106,12 +139,14 @@ describe("カテゴリ（含まれるタグのどれかに当てはまれば一�
     expect(ids(searchItems(d, query({ category: "animals" }))).sort()).toEqual(["insects-park", "zoo"]);
   });
 
-  it("未判定は該当なしと区別し、不明として扱う", () => {
-    const r = searchItems(d, query({ category: "animals", include_unknown: "true" }));
-    expect(r.entries.find((e) => e.item.id === "farm-unassessed-exp")?.unknown).toEqual(["category"]);
-    expect(r.entries.find((e) => e.item.id === "all-unassessed")?.unknown).toEqual(["category"]);
-    // 判定済みで該当なしは不一致
-    expect(ids(r)).not.toContain("museum");
+  it("タグが未判定のものは合わないとする", () => {
+    const r = ids(searchItems(d, query({ category: "animals" })));
+    expect(r).not.toContain("farm-unassessed-exp");
+    expect(r).not.toContain("all-unassessed");
+  });
+
+  it("カテゴリは 5 つ", () => {
+    expect(CATEGORIES.map((c) => c.label)).toEqual(["運動あそび", "自然遊び", "生き物", "展示見学", "体験ものづくり"]);
   });
 });
 
@@ -146,23 +181,19 @@ describe("移動（A08・A09・A10）", () => {
 
   it("自転車は 20 分以内の有効な値があるときだけ。21 分・不明・古い出発地点は一致しない（A09）", () => {
     expect(ids(searchItems(d, query({ modes: "bicycle" })))).toEqual(["bike20"]);
-    const withUnknown = searchItems(d, query({ modes: "bicycle", include_unknown: "true" }));
-    expect(ids(withUnknown)).not.toContain("bike21");
-    expect(ids(withUnknown)).not.toContain("bike-stale");
     const stale = searchItems(d, query()).entries.find((e) => e.item.id === "bike-stale");
     expect(stale?.travel?.find((v) => v.mode === "bicycle")).toMatchObject({ visible: false, stale_only: true });
   });
 
   it("運転時間だけでは自宅からの時間の条件を通さない（A10）", () => {
     expect(ids(searchItems(d, query({ modes: "car", max_minutes: "60" })))).toEqual(["car-door"]);
-    const withUnknown = searchItems(d, query({ modes: "car", max_minutes: "60", include_unknown: "true" }));
-    expect(withUnknown.entries.find((e) => e.item.id === "car-driving")?.unknown).toEqual(["travel"]);
   });
 
-  it("経路なし（確認済み）と未取得を区別する（A10）", () => {
-    const r = searchItems(d, query({ modes: "transit,car", max_minutes: "60", include_unknown: "true" }));
-    expect(ids(r)).not.toContain("no-route");
-    expect(r.entries.find((e) => e.item.id === "bike-unknown")?.unknown).toEqual(["travel"]);
+  it("時間が登録されていないもの・経路なしは、時間の条件に合わないとする（A10）", () => {
+    const r = ids(searchItems(d, query({ modes: "transit,car", max_minutes: "60" })));
+    expect(r).toEqual(["car-door"]);
+    const all = searchItems(d, query({ max_minutes: "600" }));
+    expect(ids(all).sort()).toEqual(["bike20", "car-door"]);
   });
 
   it("車でしか条件を満たさない場合は一致した手段で分かる", () => {
@@ -170,9 +201,7 @@ describe("移動（A08・A09・A10）", () => {
     expect(r.entries.find((e) => e.item.id === "car-door")?.matched_modes).toEqual(["car"]);
   });
 
-  it("場所不明の候補は移動条件では不明扱い", () => {
-    const r = searchItems(d, query({ modes: "transit", include_unknown: "true" }));
-    expect(r.entries.find((e) => e.item.id === "no-place")?.unknown).toEqual(["travel"]);
+  it("場所のない候補は移動条件に合わない", () => {
     expect(ids(searchItems(d, query({ modes: "transit" })))).not.toContain("no-place");
   });
 
@@ -241,22 +270,16 @@ describe("文字列検索（名前・読み・場所・住所）", () => {
   });
 
   it("下書き・非表示は文字列が一致しても出さない", () => {
-    expect(q("すいぞく", { include_unknown: "true", include_hidden: "true" })).toEqual(["aquarium"]);
+    expect(q("すいぞく", { include_hidden: "true" })).toEqual(["aquarium"]);
     expect(q("下書き")).toEqual([]);
     expect(q("非表示")).toEqual([]);
   });
 
-  it("カテゴリ・雨の日・日帰りなどの条件と AND で重なる", () => {
+  it("カテゴリ・雨の日・近さなどの条件と AND で重なる", () => {
     expect(q("さんぷる", { category: "animals" })).toEqual(["aquarium", "zoo"]);
     expect(q("さんぷる", { category: "animals", rain: "ok" })).toEqual(["aquarium"]);
-    expect(q("さんぷる", { trip: "trip" })).toEqual(["zoo"]);
+    expect(q("さんぷる", { distance: "over100" })).toEqual(["zoo"]);
     expect(q("公園", { category: "animals" })).toEqual([]);
-  });
-
-  it("一致しないものを不明として戻さない", () => {
-    const r = searchItems(d, query({ q: "すいぞく", include_unknown: "true" }));
-    expect(ids(r)).toEqual(["aquarium"]);
-    expect(r.total).toBe(1);
   });
 });
 
@@ -266,7 +289,6 @@ describe("parseSearchQuery", () => {
     expect(r.success && r.data).toEqual({
       saved: false,
       rain: "any",
-      include_unknown: false,
       include_hidden: false,
       limit: 30,
       offset: 0,
@@ -280,7 +302,11 @@ describe("parseSearchQuery", () => {
       "limit=101",
       "category=not_a_category",
       "modes=plane",
-      "include_unknown=yes",
+      "category=attractions",
+      "category=music-books",
+      "category=shopping",
+      "distance=50",
+      "distance=over10",
       "include_hidden=1",
       "rain=ok_or_conditional",
       "max_minutes=0",
@@ -296,37 +322,32 @@ describe("parseSearchQuery", () => {
   });
 });
 
-describe("日帰り・旅行（場所に保存した自宅からの距離）", () => {
+describe("近さ（場所に保存した自宅からの距離）", () => {
+  const km = { "at-0": 0, "at-10": 10, "at-10.1": 10.1, "at-30": 30, "at-30.1": 30.1, "at-100": 100, "at-100.1": 100.1 };
   const d = data({
-    items: ["near", "edge", "far", "no-distance", "no-place"].map((id) =>
+    items: [...Object.keys(km), "no-distance", "no-place"].map((id) =>
       makeItem(id, id === "no-place" ? { place_id: null } : {}),
     ),
     places: [
-      { id: "pl-near", name: "近く", address_text: null, home_distance_km: 12.3 },
-      { id: "pl-edge", name: "境目", address_text: null, home_distance_km: 100 },
-      { id: "pl-far", name: "遠く", address_text: null, home_distance_km: 150.2 },
+      ...Object.entries(km).map(([id, v]) => ({ id: `pl-${id}`, name: id, address_text: null, home_distance_km: v })),
       { id: "pl-no-distance", name: "距離なし", address_text: null, home_distance_km: null },
     ],
   });
+  const at = (distance: "10" | "30" | "100" | "over100") => ids(searchItems(d, query({ distance }))).sort();
 
-  it("100km 以内は日帰り、それより遠いと旅行", () => {
-    const r = searchItems(d, query());
-    expect(Object.fromEntries(r.entries.map((e) => [e.item.id, e.trip]))).toEqual({
-      near: "day_trip",
-      edge: "day_trip",
-      far: "trip",
-      "no-distance": null,
-      "no-place": null,
-    });
-    expect(ids(searchItems(d, query({ trip: "day_trip" }))).sort()).toEqual(["edge", "near"]);
-    expect(ids(searchItems(d, query({ trip: "trip" })))).toEqual(["far"]);
+  it("ちょうどの距離は「以内」に含め、100km を超えたものだけが「より遠い」", () => {
+    expect(at("10")).toEqual(["at-0", "at-10"]);
+    expect(at("30")).toEqual(["at-0", "at-10", "at-10.1", "at-30"]);
+    expect(at("100")).toEqual(["at-0", "at-10", "at-10.1", "at-100", "at-30", "at-30.1"]);
+    expect(at("over100")).toEqual(["at-100.1"]);
   });
 
-  it("距離がなければ不明扱い（わからないものも見るときだけ出す）", () => {
-    const r = searchItems(d, query({ trip: "day_trip", include_unknown: "true" }));
-    expect(ids(r)).not.toContain("far");
-    expect(r.entries.find((e) => e.item.id === "no-distance")?.unknown).toEqual(["trip"]);
-    expect(r.entries.find((e) => e.item.id === "no-place")?.unknown).toEqual(["trip"]);
+  it("距離がないものは、選んだときだけ外れる", () => {
+    for (const distance of ["10", "30", "100", "over100"] as const) {
+      expect(at(distance)).not.toContain("no-distance");
+      expect(at(distance)).not.toContain("no-place");
+    }
+    expect(ids(searchItems(d, query()))).toHaveLength(9);
   });
 });
 

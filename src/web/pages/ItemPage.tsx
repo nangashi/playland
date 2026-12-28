@@ -1,23 +1,16 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useLoaderData, useNavigate, type LoaderFunctionArgs } from "react-router";
 import type { ItemDetailResponse } from "../../domain/api";
-import {
-  guardianLabel,
-  mediaKindLabel,
-  modeLabel,
-  priceLabel,
-  rainLabel,
-  reservationLabel,
-  siblingLabel,
-} from "../../domain/labels";
+import { mediaKindLabel, modeLabel } from "../../domain/labels";
 import { googleMapsDirectionsUrl, googleMapsSearchUrl, safeExternalUrl } from "../../domain/links";
 import { getTag } from "../../domain/tags";
-import type { ModeView } from "../../domain/transport";
+import type { ModeView, TravelEstimateView } from "../../domain/transport";
 import { fetchAdminSession, fetchItem } from "../api";
 import { HideButton } from "../components/HideButton";
 import { Lightbox } from "../components/Lightbox";
 import { Photo } from "../components/Photo";
 import { SaveButton } from "../components/SaveButton";
+import { detailFacts } from "../itemFacts";
 
 export async function itemLoader({ params, request }: LoaderFunctionArgs) {
   const [item, session] = await Promise.all([
@@ -83,7 +76,7 @@ export function ItemPage() {
               <HideButton itemId={item.id} hidden={hidden} onChange={setHiddenState} variant="full" />
             </span>
           </header>
-          {hidden && <p className="muted">興味なしにしています。一覧には「興味なしも表示」を選んだときだけ出ます。</p>}
+          {hidden && <p className="muted">興味なしにしています。一覧では、最後の「興味なしにした候補も見る」を押したときだけ出ます。</p>}
           {place && place.name !== item.title && <p className="muted">{place.name}</p>}
           {item.child_description && <p className="detail-desc">{item.child_description}</p>}
           {tags.length > 0 && (
@@ -113,7 +106,7 @@ export function ItemPage() {
                 href={googleMapsSearchUrl(place.name, place.address_text)}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="同じ施設かは未確認です"
+                title="名前で検索します。別の施設が出ることもあります"
               >
                 Googleマップで名前を検索
               </a>
@@ -126,40 +119,28 @@ export function ItemPage() {
         <section className="section">
           <h2 className="section-title">利用条件</h2>
           <dl className="facts">
-            <dt>雨の日</dt>
-            <dd className={`rain-${item.rain_policy}`}>{rainLabel[item.rain_policy]}</dd>
-
-            <dt>同伴</dt>
-            <dd>
-              {guardianLabel[item.eligibility.guardian_rule]}／{siblingLabel[item.eligibility.sibling_rule]}
-            </dd>
-
-            <dt>予約</dt>
-            <dd>
-              {reservationLabel[item.reservation_requirement]}
-              {item.reservation_note && <span className="muted">（{item.reservation_note}）</span>}
-            </dd>
-
-            <dt>料金</dt>
-            <dd>
-              {priceLabel[item.price_status]}
-              {item.price_text && <span className="muted">（{item.price_text}）</span>}
-            </dd>
+            {detailFacts(item).map((f) => (
+              <Fragment key={f.label}>
+                <dt>{f.label}</dt>
+                <dd className={f.label === "雨の日" ? `rain-${item.rain_policy}` : undefined}>
+                  {f.value}
+                  {f.note && (f.value ? <span className="muted">（{f.note}）</span> : f.note)}
+                </dd>
+              </Fragment>
+            ))}
 
             <dt>営業</dt>
             <dd className="muted">営業時間・休業日は公式サイトで確認してください</dd>
 
-            <dt>場所</dt>
-            <dd>
-              {place ? (
-                <>
-                  {place.address_text ?? <span className="muted">住所未確認</span>}
+            {place?.address_text && (
+              <>
+                <dt>場所</dt>
+                <dd>
+                  {place.address_text}
                   {place.position_accuracy === "approximate" && <span className="muted">（地図の位置はおおよそ）</span>}
-                </>
-              ) : (
-                <span className="muted">未確認</span>
-              )}
-            </dd>
+                </dd>
+              </>
+            )}
           </dl>
         </section>
 
@@ -220,10 +201,14 @@ function Travel({ travel, place }: { travel: ModeView[] | null; place: NonNullab
           <tr key={v.mode}>
             <th scope="row">{modeLabel[v.mode]}</th>
             <td>
-              {travelText(v)}
-              {v.mode === "car" && <div className="muted">車の手配が必要</div>}
-              {v.stale_only && <div className="muted">前の出発地での目安しかないため表示していません</div>}
-              {v.estimate?.note && <div className="muted">{v.estimate.note}</div>}
+              {/* 時間が登録されていない手段は、手段名と経路のリンクだけにする（親が書いたメモは残す） */}
+              {v.estimate && (
+                <>
+                  {travelText(v.estimate)}
+                  {v.mode === "car" && <div className="muted">車の手配が必要</div>}
+                  {v.estimate.note && <div className="muted">{v.estimate.note}</div>}
+                </>
+              )}
               {v.note && <div className="muted">{v.note}</div>}
             </td>
             <td className="travel-link">
@@ -245,9 +230,7 @@ function Travel({ travel, place }: { travel: ModeView[] | null; place: NonNullab
   );
 }
 
-function travelText(v: ModeView): string {
-  const e = v.estimate;
-  if (!e) return "時間は未確認";
+function travelText(e: TravelEstimateView): string {
   if (e.route_status === "no_route") return "この手段では行けません（確認済み）";
   if (e.basis === "driving_only") return `運転${e.minutes}分（手配・駐車後の移動は含まない）`;
   const extras = [

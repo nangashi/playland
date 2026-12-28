@@ -5,6 +5,10 @@ export type TripKind = (typeof tripKinds)[number];
 /** 自宅からの直線距離がこれ以下なら日帰り、超えれば旅行 */
 export const DAY_TRIP_MAX_KM = 100;
 
+/** 近さの条件（自宅からの直線距離）。10 / 30 / 100 = その km 以内（ちょうどを含む） / over100 = 100km より遠い */
+export const distanceFilters = ["10", "30", "100", "over100"] as const;
+export type DistanceFilter = (typeof distanceFilters)[number];
+
 export interface LatLng {
   latitude: number;
   longitude: number;
@@ -45,4 +49,10 @@ export function homeDistanceKm(
 export function tripKindOf(homeDistance: number | null | undefined): TripKind | null {
   if (homeDistance === null || homeDistance === undefined) return null;
   return homeDistance <= DAY_TRIP_MAX_KM ? "day_trip" : "trip";
+}
+
+/** 保存した距離が近さの条件に合うか。距離がなければ、どの条件にも合わない */
+export function matchesDistance(homeDistance: number | null | undefined, filter: DistanceFilter): boolean {
+  if (homeDistance === null || homeDistance === undefined) return false;
+  return filter === "over100" ? homeDistance > 100 : homeDistance <= Number(filter);
 }

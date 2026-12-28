@@ -20,7 +20,6 @@ import {
   type SearchEntry,
 } from "../domain/search";
 import { buildModeViews } from "../domain/transport";
-import { tripKindOf } from "../domain/trip";
 import * as repo from "./repo";
 import type { AppEnv } from "./types";
 
@@ -49,6 +48,7 @@ publicApi.get("/items", async (c) => {
   const body: ItemListResponse = {
     items: result.entries.map((e) => toCard(e, placeMap, covers)),
     total: result.total,
+    hidden_count: result.hidden_count,
     limit: query.limit,
     offset: query.offset,
   };
@@ -64,7 +64,7 @@ publicApi.get("/map-items", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid query" }, 400);
   const db = c.env.DB;
   const [data, media] = await Promise.all([loadSearchData(db), repo.listActiveMedia(db)]);
-  const entries = searchAllEntries(data, parsed.data);
+  const { entries, hidden_count } = searchAllEntries(data, parsed.data);
   const placeMap = new Map(data.places.map((p) => [p.id, p]));
   const covers = coverIndex(media);
   const groups = buildVenueGroups(entries, placeMap);
@@ -80,6 +80,7 @@ publicApi.get("/map-items", async (c) => {
       items: g.entries.map((e) => toCard(e, placeMap, covers)),
     })),
     total: entries.length,
+    hidden_count,
     unpositioned: groups.unpositioned,
     omitted_venues: groups.omitted_venues,
     max_markers: MAX_MAP_MARKERS,
@@ -109,10 +110,8 @@ publicApi.get("/items/:id", async (c) => {
     tag_ids: tags.map((t) => t.tag_id).sort(),
     saved,
     hidden,
-    unknown: [],
     travel: item.place_id ? buildModeViews(item.place_id, preferences, estimates, settings) : null,
     matched_modes: null,
-    trip: tripKindOf(place?.home_distance_km),
   };
   const placeMap = new Map(place ? [[place.id, place]] : []);
   const card = toCard(entry, placeMap, coverIndex(media));
@@ -198,7 +197,7 @@ publicApi.put("/ranking", async (c) => {
   return c.body(null, 204);
 });
 
-/** 家族で「興味なし」にする（検索で「興味なしも表示」を選んだときだけ出る） */
+/** 家族で「興味なし」にする（検索で「興味なしにした候補も見る」を押したときだけ出る） */
 publicApi.put("/hidden/:itemId", async (c) => {
   const itemId = idSchema.safeParse(c.req.param("itemId"));
   if (!itemId.success) return notFound(c);
@@ -263,10 +262,8 @@ function toCard(entry: SearchEntry, places: Map<string, PlaceRecord>, covers: Co
     tag_ids: entry.tag_ids,
     saved: entry.saved,
     hidden: entry.hidden,
-    unknown: entry.unknown,
     travel: entry.travel,
     matched_modes: entry.matched_modes,
-    trip: entry.trip,
     cover: covers.byItem.get(item.id) ?? (item.place_id ? covers.byPlace.get(item.place_id) : undefined) ?? null,
     reservation_requirement: item.reservation_requirement,
     price_status: item.price_status,

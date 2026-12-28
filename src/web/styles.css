@@ -202,7 +202,7 @@ a {
 }
 
 /*
- * カテゴリは 3 個 × 3 行に収める（並びは CATEGORIES の順）。
+ * カテゴリは「すべて」を含む 6 個を 2 行に収める（並びは CATEGORIES の順。幅 360px で 3 個 × 2 行）。
  * チップ幅 = 12px × 文字数 + 左右余白 16px + 枠 2px、間隔 6px。
  * 画面幅 360px で並べる欄は 242px（360 − 余白 16×2 − パネル枠と余白 11×2 − ラベル 56 − 間隔 8）。
  */
@@ -291,18 +291,6 @@ a {
   gap: 4px 10px;
   margin: 0;
   color: var(--muted);
-}
-
-.inline-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.inline-check input {
-  margin: 0;
 }
 
 .result-count strong {
@@ -471,12 +459,6 @@ a {
 }
 
 .travel-note {
-  color: var(--warn);
-}
-
-.unknown-note {
-  margin: 4px 0 0;
-  font-size: 12px;
   color: var(--warn);
 }
 
@@ -655,6 +637,15 @@ a {
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
+}
+
+/* 地図の上・見出しの前にも置くので、下にも間隔を取る */
+.hidden-toggle {
+  margin-bottom: 8px;
+}
+
+.more-button:disabled {
+  opacity: 0.6;
 }
 
 .secondary-button {
