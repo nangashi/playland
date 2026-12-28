@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, replace, useLoaderData, useNavigate, useRevalidator, useSearchParams, type LoaderFunctionArgs } from "react-router";
 import { applyPhotoChoice, coverToSend, type PhotoChoice } from "../../../domain/admin";
 import type { AdminInboxEntry } from "../../../domain/api";
@@ -8,7 +8,7 @@ import type { MediaRecord } from "../../../domain/model";
 import { missingForPublish, missingText, type MissingKind } from "../../../domain/publish";
 import { getTag, isKnownTagId } from "../../../domain/tags";
 import { tripKindOf } from "../../../domain/trip";
-import { adminMediaUrl, decideInbox, fetchAdminInbox, fetchAdminPlace, patchItem, patchPlace } from "../../api";
+import { adminMediaUrl, decideInbox, fetchAdminInbox, patchItem, patchPlace } from "../../api";
 import {
   AdminDialog,
   inboxUrl,
@@ -22,9 +22,8 @@ import {
   useUnsavedGuard,
   withInboxReturn,
 } from "./common";
+import { PinPicker } from "../../map/PinPickerField";
 import { sameTagIds, TagChips, toggleTagId } from "./TagChips";
-
-const PinPicker = lazy(() => import("../../map/PinPicker"));
 
 export async function adminInboxLoader(args: LoaderFunctionArgs) {
   await requireParentSession(args);
@@ -490,8 +489,6 @@ function DecideRow({ label, done, value, children }: { label: string; done: bool
 interface PinDraft {
   latitude: number | null;
   longitude: number | null;
-  /** 位置がまだないときの初期表示（自宅の付近） */
-  origin: { latitude: number; longitude: number } | null;
   moved: boolean;
 }
 
@@ -509,22 +506,14 @@ function PositionEditor({
   disabled: boolean;
   onSave: (latitude: number, longitude: number) => void;
 }) {
-  const [opening, setOpening] = useState(false);
-
-  async function open() {
-    setOpening(true);
-    // 初期表示のためだけなので、取れなくても地図は開く
-    const origin = await fetchAdminPlace(place.id).then(
-      (d) => d.origin,
-      () => null,
-    );
-    setOpening(false);
-    onDraft({ latitude: place.latitude, longitude: place.longitude, origin, moved: false });
-  }
-
   if (!draft) {
     return (
-      <button type="button" className="secondary-button" disabled={disabled || opening} onClick={open}>
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={disabled}
+        onClick={() => onDraft({ latitude: place.latitude, longitude: place.longitude, moved: false })}
+      >
         {place.latitude === null ? "地図で決める" : "地図で直す"}
       </button>
     );
@@ -533,14 +522,12 @@ function PositionEditor({
   const savable = latitude !== null && longitude !== null && (draft.moved || place.position_accuracy !== "exact");
   return (
     <>
-      <Suspense fallback={<div className="map map-small map-loading">地図を読み込んでいます…</div>}>
-        <PinPicker
-          latitude={latitude}
-          longitude={longitude}
-          fallbackCenter={draft.origin}
-          onChange={(la, lo) => onDraft({ ...draft, latitude: la, longitude: lo, moved: true })}
-        />
-      </Suspense>
+      <PinPicker
+        latitude={latitude}
+        longitude={longitude}
+        background="openfreemap"
+        onChange={(la, lo) => onDraft({ ...draft, latitude: la, longitude: lo, moved: true })}
+      />
       <div className="decide-actions">
         <button type="button" className="link-button" disabled={disabled || !savable} onClick={() => onSave(latitude!, longitude!)}>
           この位置で決める

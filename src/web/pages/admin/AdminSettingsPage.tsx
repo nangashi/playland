@@ -1,12 +1,11 @@
-import { lazy, Suspense, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { useLoaderData, useRevalidator, type LoaderFunctionArgs } from "react-router";
 import { originInputError, type SettingsPatchInput } from "../../../domain/admin";
 import type { AdminSettingsResponse } from "../../../domain/api";
 import { fetchAdminSettings, patchSettings } from "../../api";
+import { PinPicker } from "../../map/PinPickerField";
 import { AdminFrame, numberField, numberOrNull, requireParentSession, SaveMessage, useSave, useUnsavedGuard } from "./common";
-
-const PinPicker = lazy(() => import("../../map/PinPicker"));
 
 export async function adminSettingsLoader(args: LoaderFunctionArgs) {
   await requireParentSession(args);
@@ -100,17 +99,17 @@ function SettingsForm({
           呼び名
           <input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={50} required />
         </label>
-        <Suspense fallback={<div className="map map-small map-loading">地図を読み込んでいます…</div>}>
-          <PinPicker
-            latitude={numberOrNull(lat)}
-            longitude={numberOrNull(lng)}
-            fallbackCenter={null}
-            onChange={(la, lo) => {
-              setLat(String(la));
-              setLng(String(lo));
-            }}
-          />
-        </Suspense>
+        <PinPicker
+          latitude={numberOrNull(lat)}
+          longitude={numberOrNull(lng)}
+          // 自宅周辺のタイルの取得先に、おおよその自宅の場所が伝わる。新しい相手（OpenFreeMap）には
+          // 伝えないよう、ここでは必ず地理院の地図だけを使う
+          background="gsi"
+          onChange={(la, lo) => {
+            setLat(String(la));
+            setLng(String(lo));
+          }}
+        />
         <p className="hint">出発地を変えると、前の出発地で調べた所要時間は使われなくなります。</p>
         <details className="admin-details" open={detailsOpen} onToggle={(e) => setDetailsOpen(e.currentTarget.open)}>
           <summary>詳しい設定</summary>
