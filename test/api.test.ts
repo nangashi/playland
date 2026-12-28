@@ -62,7 +62,7 @@ describe("GET /api/items", () => {
   });
 
   it("文字列検索でも下書き・非表示の候補は出ない", async () => {
-    const body = await list(`?q=${encodeURIComponent("候補")}&include_unknown=true&include_hidden=true`);
+    const body = await list(`?q=${encodeURIComponent("候補")}&include_hidden=true`);
     expect(body.total).toBe(0);
   });
 
@@ -133,11 +133,13 @@ describe("家族の保存", () => {
 describe("家族の「興味なし」", () => {
   const path = "/api/hidden/it-gym-spot";
 
-  it("興味なしにすると一覧・地図から消え、「興味なしも表示」で印付きで出る", async () => {
+  it("興味なしにすると一覧・地図から消え、含めると印付きで出る", async () => {
     expect((await send("PUT", path)).status).toBe(204);
     expect((await send("PUT", path)).status).toBe(204);
     expect((await list()).items.map((i) => i.id)).not.toContain("it-gym-spot");
+    expect(await list()).toMatchObject({ total: 6, hidden_count: 1 });
     const withHidden = await list("?include_hidden=true");
+    expect(withHidden).toMatchObject({ total: 7, hidden_count: 1 });
     expect(withHidden.items.at(-1)).toMatchObject({ id: "it-gym-spot", hidden: true });
     const map = await (await get("/api/map-items")).json<{ total: number }>();
     expect(map.total).toBe(6);

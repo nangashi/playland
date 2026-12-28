@@ -27,7 +27,7 @@ export function compareBookmarks(a: BookmarkRecord, b: BookmarkRecord): number {
 /** ランキングに出す候補を順位順に返す */
 export function rankingEntries(data: SearchData): SearchEntry[] {
   const order = new Map([...data.bookmarks].sort(compareBookmarks).map((b, i) => [b.item_id, i]));
-  return searchAllEntries(data, RANKING_QUERY).sort(
+  return searchAllEntries(data, RANKING_QUERY).entries.sort(
     (a, b) => (order.get(a.item.id) ?? 0) - (order.get(b.item.id) ?? 0),
   );
 }

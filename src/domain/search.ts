@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { Fit } from "./eligibility";
 import {
   transportModes,
   type BookmarkRecord,
@@ -11,18 +10,14 @@ import {
   type TransportPreferenceRecord,
   type TravelEstimateRecord,
 } from "./model";
-import { getCategory, getTag } from "./tags";
+import { getCategory } from "./tags";
 import { matchesAllTerms, searchTerms } from "./textMatch";
-import { buildModeViews, travelFit, type ModeView, type TransportSettings } from "./transport";
-import { tripKindOf, tripKinds, type TripKind } from "./trip";
+import { buildModeViews, matchingModes, type ModeView, type TransportSettings } from "./transport";
+import { distanceFilters, matchesDistance } from "./trip";
 
-/** ok=雨でもできる根拠があるものだけ */
+/** ok=雨の日でも遊べるもの（一部だけ遊べるものを含む） */
 export const rainFilters = ["any", "ok"] as const;
 export type RainFilter = (typeof rainFilters)[number];
-
-/** 不明のため条件に一致と判断できなかった項目 */
-export const unknownReasons = ["category", "rain", "travel", "trip"] as const;
-export type UnknownReason = (typeof unknownReasons)[number];
 
 export const DEFAULT_PAGE_SIZE = 30;
 export const MAX_PAGE_SIZE = 100;
@@ -47,9 +42,8 @@ export const searchQuerySchema = z.object({
   rain: z.enum(rainFilters).default("any"),
   modes: modesParam.optional(),
   max_minutes: z.coerce.number().int().min(1).max(600).optional(),
-  /** 自宅からの距離で分けた日帰り・旅行 */
-  trip: z.enum(tripKinds).optional(),
-  include_unknown: boolParam.default(false),
+  /** 近さ（自宅からの直線距離） */
+  distance: z.enum(distanceFilters).optional(),
   /** 家族で「興味なし」にしたものも表示する */
   include_hidden: boolParam.default(false),
   /**
@@ -70,8 +64,7 @@ const QUERY_KEYS = [
   "rain",
   "modes",
   "max_minutes",
-  "trip",
-  "include_unknown",
+  "distance",
   "include_hidden",
   "q",
   "limit",
@@ -95,7 +88,7 @@ export interface SearchData {
   preferences: readonly TransportPreferenceRecord[];
   estimates: readonly TravelEstimateRecord[];
   settings: TransportSettings;
-  /** 日帰り・旅行の判定（場所に保存した自宅からの距離）と、文字列検索（場所名・住所）に使う */
+  /** 近さの判定（場所に保存した自宅からの距離）と、文字列検索（場所名・住所）に使う */
   places: readonly Pick<PlaceRecord, "id" | "name" | "address_text" | "home_distance_km">[];
 }
 
@@ -105,40 +98,40 @@ export interface SearchEntry {
   saved: boolean;
   /** 家族で「興味なし」にした（include_hidden のときだけ true のものが含まれる） */
   hidden: boolean;
-  /** 不明のまま含めた条件（include_unknown のときだけ空でない） */
-  unknown: UnknownReason[];
   /** 場所不明なら null */
   travel: ModeView[] | null;
   /** 移動条件で絞ったときに一致した手段 */
   matched_modes: TransportMode[] | null;
-  /** 自宅からの距離で分けた日帰り・旅行。座標がなければ null */
-  trip: TripKind | null;
 }
 
-export interface SearchResult {
+export interface SearchMatches {
   entries: SearchEntry[];
+  /** 条件に合う「興味なし」の数（include_hidden でなく entries に含めないときも数える） */
+  hidden_count: number;
+}
+
+export interface SearchResult extends SearchMatches {
   total: number;
 }
 
 /**
  * 公開中の常設スポットから条件に合うものを返す純粋関数。一覧と地図の両方がこれを使う。
  * - イベント（開催日のある候補）は次のフェーズまで対象外
- * - 不明は一致としない。include_unknown のときだけ理由付きで後ろに並べる
- * - 既知の不一致は include_unknown でも戻さない
- * - 「興味なし」は include_hidden のときだけ含める
- * - 文字列検索（q）は不明を作らない（一致しなければ除く）
- * - 並び順は固定（一致 → 不明あり → 興味なし、各グループ内は新着順・ID 順）
+ * - 値が決まっていないものは、その条件を選んだときは合わないとする
+ * - 「興味なし」は include_hidden のときだけ、最後にまとめて含める
+ * - 並び順は新着順・ID 順。雨の日を選んだときは「遊べる → 一部遊べる」の順にし、それぞれの中を新着順にする
  */
 export function searchItems(data: SearchData, query: SearchQuery): SearchResult {
-  const entries = searchAllEntries(data, query);
+  const { entries, hidden_count } = searchAllEntries(data, query);
   return {
     entries: entries.slice(query.offset, query.offset + query.limit),
     total: entries.length,
+    hidden_count,
   };
 }
 
 /** ページ分割せずに、条件に合うすべての候補を並び順どおりに返す（地図用） */
-export function searchAllEntries(data: SearchData, query: SearchQuery): SearchEntry[] {
+export function searchAllEntries(data: SearchData, query: SearchQuery): SearchMatches {
   const saved = new Set(data.bookmarks.map((b) => b.item_id));
   const hidden = new Set(data.hidden.map((h) => h.item_id));
   const tagsByItem = groupBy(data.itemTags, (t) => t.item_id);
@@ -149,85 +142,48 @@ export function searchAllEntries(data: SearchData, query: SearchQuery): SearchEn
   const terms = searchTerms(query.q ?? "");
 
   const entries: SearchEntry[] = [];
+  let hiddenCount = 0;
   for (const item of data.items) {
     if (item.publish_status !== "published" || item.kind !== "spot") continue;
     const isSaved = saved.has(item.id);
     if (query.saved && !isSaved) continue;
-    const isHidden = hidden.has(item.id);
-    if (isHidden && !query.include_hidden) continue;
     const place = item.place_id ? places.get(item.place_id) : undefined;
     if (!matchesAllTerms([item.title, item.title_reading, place?.name, place?.address_text], terms)) continue;
 
-    const unknown: UnknownReason[] = [];
     const itemTagIds = (tagsByItem.get(item.id) ?? []).map((t) => t.tag_id);
-    if (category) {
-      const fit = categoryFit(item, new Set(itemTagIds), category.tagIds);
-      if (fit === "mismatch") continue;
-      if (fit === "unknown") unknown.push("category");
-    }
-
-    const rainResult = rainFit(item.rain_policy, query.rain);
-    if (rainResult === "mismatch") continue;
-    if (rainResult === "unknown") unknown.push("rain");
-
+    if (category && !itemTagIds.some((id) => category.tagIds.includes(id))) continue;
+    if (query.rain === "ok" && item.rain_policy !== "ok" && item.rain_policy !== "conditional") continue;
+    if (query.distance && !matchesDistance(place?.home_distance_km, query.distance)) continue;
 
     const travel = item.place_id
       ? buildModeViews(item.place_id, data.preferences, data.estimates, data.settings)
       : null;
     let matchedModes: TransportMode[] | null = null;
     if (travelModes) {
-      const fit = travelFit(travel, travelModes, query.max_minutes);
-      if (fit.fit === "mismatch") continue;
-      if (fit.fit === "unknown") unknown.push("travel");
-      matchedModes = fit.matched_modes;
+      matchedModes = matchingModes(travel, travelModes, query.max_minutes);
+      if (matchedModes.length === 0) continue;
     }
 
-    const trip = place ? tripKindOf(place.home_distance_km) : null;
-    if (query.trip) {
-      if (trip === null) unknown.push("trip");
-      else if (trip !== query.trip) continue;
-    }
-
-    if (unknown.length > 0 && !query.include_unknown) continue;
+    const isHidden = hidden.has(item.id);
+    if (isHidden) hiddenCount++;
+    if (isHidden && !query.include_hidden) continue;
     entries.push({
       item,
       tag_ids: itemTagIds.sort(),
       saved: isSaved,
       hidden: isHidden,
-      unknown,
       travel,
       matched_modes: matchedModes,
-      trip,
     });
   }
 
-  entries.sort(compareEntries);
-  return entries;
+  const rank = (e: SearchEntry) =>
+    (e.hidden ? 2 : 0) + (query.rain === "ok" && e.item.rain_policy === "conditional" ? 1 : 0);
+  entries.sort((a, b) => rank(a) - rank(b) || compareNewest(a, b));
+  return { entries, hidden_count: hiddenCount };
 }
 
-function rainFit(policy: ItemRecord["rain_policy"], filter: SearchQuery["rain"]): Fit {
-  if (filter === "any") return "match";
-  if (policy === "unknown") return "unknown";
-  return policy === "ok" ? "match" : "mismatch";
-}
-
-/**
- * カテゴリに含まれるタグのどれかを持てば一致。
- * 持っていないとき、関係する分類（施設・体験）のどれかが未判定なら不明、すべて判定済みなら不一致。
- */
-function categoryFit(item: ItemRecord, itemTagIds: ReadonlySet<string>, categoryTagIds: readonly string[]): Fit {
-  if (categoryTagIds.some((id) => itemTagIds.has(id))) return "match";
-  const relevant = new Set(categoryTagIds.map((id) => getTag(id)?.category));
-  const unassessed =
-    (relevant.has("facility") && item.facility_tags_status === "unassessed") ||
-    (relevant.has("experience") && item.experience_tags_status === "unassessed");
-  return unassessed ? "unknown" : "mismatch";
-}
-
-function compareEntries(a: SearchEntry, b: SearchEntry): number {
-  const rank = (e: SearchEntry) => (e.hidden ? 2 : e.unknown.length > 0 ? 1 : 0);
-  const byRank = rank(a) - rank(b);
-  if (byRank !== 0) return byRank;
+function compareNewest(a: SearchEntry, b: SearchEntry): number {
   if (a.item.created_at !== b.item.created_at) return a.item.created_at < b.item.created_at ? 1 : -1;
   return a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0;
 }

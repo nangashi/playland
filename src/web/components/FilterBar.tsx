@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import type { PublicSettingsResponse } from "../../domain/api";
-import { modeLabel, tripLabel } from "../../domain/labels";
-import { transportModes, type TransportMode } from "../../domain/model";
+import { distanceLabel } from "../../domain/labels";
 import { MAX_QUERY_LENGTH } from "../../domain/search";
 import { CATEGORIES } from "../../domain/tags";
-import { DAY_TRIP_MAX_KM, tripKinds } from "../../domain/trip";
-import { MINUTE_CHOICES, normalizeQueryInput, type SearchState } from "../searchState";
+import { distanceFilters } from "../../domain/trip";
+import { normalizeQueryInput, type SearchState } from "../searchState";
 
 interface Props {
   state: SearchState;
@@ -18,10 +17,6 @@ interface Props {
  * どれも AND で重なる。
  */
 export function FilterBar({ state, settings, onChange }: Props) {
-  function toggleMode(mode: TransportMode) {
-    onChange({ modes: state.modes.includes(mode) ? state.modes.filter((m) => m !== mode) : [...state.modes, mode] });
-  }
-
   return (
     <section className="filters" aria-label="絞り込み">
       <QueryRow query={state.query} onChange={(query) => onChange({ query })} />
@@ -70,46 +65,24 @@ export function FilterBar({ state, settings, onChange }: Props) {
             className={state.rainOk ? "chip is-active" : "chip"}
             onClick={() => onChange({ rainOk: !state.rainOk })}
           >
-            雨の日でも遊べる
+            雨の日
           </button>
-          {transportModes.map((m) => (
-            <button
-              key={m}
-              type="button"
-              aria-pressed={state.modes.includes(m)}
-              className={state.modes.includes(m) ? "chip is-active" : "chip"}
-              onClick={() => toggleMode(m)}
-              title={m === "bicycle" ? `片道${settings.bicycle_max_minutes}分以内の場所だけ` : undefined}
-            >
-              {modeLabel[m]}
-            </button>
-          ))}
-          <label className={state.maxMinutes !== null ? "select-chip is-active" : "select-chip"}>
-            <span className="visually-hidden">片道の時間</span>
+          <label className={state.near ? "select-chip is-active" : "select-chip"}>
+            <span className="visually-hidden">近さ（{settings.origin_label}からの直線距離）</span>
             <select
-              value={state.maxMinutes ?? ""}
-              onChange={(e) => onChange({ maxMinutes: e.target.value === "" ? null : Number(e.target.value) })}
+              value={state.near ?? ""}
+              onChange={(e) => onChange({ near: distanceFilters.find((d) => d === e.target.value) ?? null })}
             >
-              <option value="">片道：指定なし</option>
-              {MINUTE_CHOICES.map((m) => (
-                <option key={m} value={m}>
-                  {settings.origin_label}から{m}分以内
-                </option>
-              ))}
+              <option value="">近さ：指定なし</option>
+              <optgroup label={`${settings.origin_label}からの直線距離`}>
+                {distanceFilters.map((d) => (
+                  <option key={d} value={d}>
+                    {distanceLabel[d]}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
-          {tripKinds.map((t) => (
-            <button
-              key={t}
-              type="button"
-              aria-pressed={state.trip === t}
-              className={state.trip === t ? "chip is-active" : "chip"}
-              onClick={() => onChange({ trip: state.trip === t ? null : t })}
-              title={`${settings.origin_label}から直線で${DAY_TRIP_MAX_KM}km${t === "day_trip" ? "以内" : "より遠い"}場所`}
-            >
-              {tripLabel[t]}
-            </button>
-          ))}
         </div>
       </div>
     </section>

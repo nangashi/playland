@@ -1,4 +1,3 @@
-import type { Fit } from "./eligibility";
 import type {
   DurationBasis,
   EstimateSource,
@@ -93,33 +92,23 @@ export function comparableMinutes(estimate: TravelEstimateView | null): number |
   return estimate.minutes;
 }
 
-export interface TravelFit {
-  fit: Fit;
-  /** 条件を満たした手段 */
-  matched_modes: TransportMode[];
-}
-
 /**
  * 選んだ手段と片道の上限時間で絞り込む。
  * 選んだ手段のいずれかで、比較できる時間が上限以内なら一致。
- * 時間未確認・運転時間だけの値は一致としない（unknown）。
+ * 時間が未登録・運転時間だけの値は、時間の条件に合わないものとする。
+ * 条件を満たした手段を返す（空なら合わない）。
  */
-export function travelFit(
+export function matchingModes(
   views: readonly ModeView[] | null,
   modes: ReadonlySet<TransportMode>,
   maxMinutes: number | undefined,
-): TravelFit {
-  if (views === null) return { fit: "unknown", matched_modes: [] };
-  const candidates = views.filter((v) => modes.has(v.mode) && v.visible);
-  if (candidates.length === 0) return { fit: "mismatch", matched_modes: [] };
-  if (maxMinutes === undefined) return { fit: "match", matched_modes: candidates.map((v) => v.mode) };
-
-  const matched = candidates.filter((v) => {
-    const minutes = comparableMinutes(v.estimate);
-    return minutes !== null && minutes <= maxMinutes;
-  });
-  if (matched.length > 0) return { fit: "match", matched_modes: matched.map((v) => v.mode) };
-
-  const undetermined = candidates.some((v) => comparableMinutes(v.estimate) === null && v.estimate?.route_status !== "no_route");
-  return { fit: undetermined ? "unknown" : "mismatch", matched_modes: [] };
+): TransportMode[] {
+  return (views ?? [])
+    .filter((v) => {
+      if (!modes.has(v.mode) || !v.visible) return false;
+      if (maxMinutes === undefined) return true;
+      const minutes = comparableMinutes(v.estimate);
+      return minutes !== null && minutes <= maxMinutes;
+    })
+    .map((v) => v.mode);
 }

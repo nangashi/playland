@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import sampleBundle from "../fixtures/ingest/sample-bundle.json";
 import sample from "../fixtures/ingest/sample-enrich.json";
+import { RAIN_EVIDENCE_HINT } from "../src/ingest/bundle";
 import { applyBundle } from "../src/ingest/apply";
 import {
   applyEnrich,
@@ -119,6 +120,15 @@ describe("enrich-validate（DB を見ない検証）", () => {
     b.updates[1]!.evidence = [];
     const errors = errorsOf(b).join("\n");
     for (const label of ["雨天対応", "対象年齢", "同伴・参加条件", "住所", "料金"]) expect(errors).toMatch(label);
+  });
+
+  it("雨の日の根拠がないときは、省略ではなく根拠の書き方を案内する", () => {
+    const b = clone();
+    b.updates[0]!.evidence = b.updates[0]!.evidence.filter((e) => e.field !== "item.rain_policy");
+    const errors = errorsOf(b);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(RAIN_EVIDENCE_HINT);
+    expect(errors[0]).not.toMatch(/省略/);
   });
 
   it("未定義のタグ・分類違いのタグを拒否", () => {

@@ -10,9 +10,7 @@ import type {
   TransportPreferenceRecord,
   TravelEstimateRecord,
 } from "./model";
-import type { UnknownReason } from "./search";
 import type { ModeView } from "./transport";
-import type { TripKind } from "./trip";
 
 /** 画面と API で共有するレスポンス型 */
 
@@ -38,13 +36,9 @@ export interface ItemCard {
   saved: boolean;
   /** 家族で「興味なし」にした */
   hidden: boolean;
-  /** 不明のまま含めた条件 */
-  unknown: UnknownReason[];
   /** 場所不明なら null */
   travel: ModeView[] | null;
   matched_modes: TransportMode[] | null;
-  /** 自宅からの距離で分けた日帰り・旅行。座標がなければ null */
-  trip: TripKind | null;
   cover: MediaRef | null;
   /** カードに出す条件の要約 */
   reservation_requirement: ItemRecord["reservation_requirement"];
@@ -53,7 +47,10 @@ export interface ItemCard {
 
 export interface ItemListResponse {
   items: ItemCard[];
+  /** 条件に合う候補の数（include_hidden のときは「興味なし」を含む） */
   total: number;
+  /** 条件に合う「興味なし」の数（include_hidden でなくても数える） */
+  hidden_count: number;
   limit: number;
   offset: number;
 }
@@ -77,8 +74,10 @@ export interface MapVenue {
 
 export interface MapItemsResponse {
   venues: MapVenue[];
-  /** 条件に合う候補の総数（地図に出せないものを含む） */
+  /** 条件に合う候補の総数（地図に出せないものを含む。include_hidden のときは「興味なし」を含む） */
   total: number;
+  /** 条件に合う「興味なし」の数（include_hidden でなくても数える） */
+  hidden_count: number;
   /** 場所不明・座標なしで地図に出せない候補の数 */
   unpositioned: number;
   /** 上限を超えて出さなかった場所の数 */

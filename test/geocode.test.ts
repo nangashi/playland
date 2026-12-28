@@ -29,6 +29,65 @@ describe("住所の正規化と照合", () => {
   });
 });
 
+describe("「郡」を省いた検索結果との照合", () => {
+  const c = (title: string) => ({ title, latitude: 36, longitude: 139 });
+
+  it.each([
+    ["埼玉県南埼玉郡宮代町須賀110", "埼玉県宮代町須賀１１０番地"],
+    ["茨城県東茨城郡大洗町磯浜町8252-3", "茨城県大洗町磯浜町８２５２番地"],
+    ["栃木県那須郡那須町大島1042-1", "栃木県那須町大島１０４２番地"],
+    ["神奈川県足柄下郡箱根町二ノ平1297", "神奈川県箱根町二ノ平１２９７番地"],
+    // 郡の名前・町の名前に市・町・村の字が入る
+    ["奈良県高市郡明日香村岡1-2", "奈良県明日香村岡１番地"],
+    ["山形県西村山郡河北町谷地1-2", "山形県河北町谷地１番地"],
+    ["兵庫県神崎郡市川町西川辺1-2", "兵庫県市川町西川辺１番地"],
+    ["富山県中新川郡上市町法音寺1", "富山県上市町法音寺１番地"],
+    ["大分県玖珠郡九重町町田1-2", "大分県九重町町田１番地"],
+  ])("%s", (query, title) => {
+    expect(pickCandidate(query, [c(title)])?.title).toBe(title);
+    // 検索結果に郡が付いていても、問い合わせに郡がなくても一致する
+    expect(pickCandidate(query, [c(query)])?.title).toBe(query);
+    expect(pickCandidate(query.replace(/(?<=県).+?郡/, ""), [c(title)])?.title).toBe(title);
+  });
+
+  it.each([
+    ["福島県郡山市安積町1-2", "郡山市安積町1-2"],
+    ["岐阜県郡上市八幡町島谷1", "郡上市八幡町島谷1"],
+    ["愛知県蒲郡市竹島町1-2", "蒲郡市竹島町1-2"],
+    ["福岡県小郡市大板井町1", "小郡市大板井町1"],
+    ["奈良県大和郡山市北郡山町1-2", "大和郡山市北郡山町1-2"],
+    // 市の中の字「郡」
+    ["大阪府茨木市郡町1-2", "茨木市郡町1-2"],
+  ])("市の名前・字の「郡」は除かない: %s", (address, normalized) => {
+    expect(normalizeAddress(address)).toBe(normalized);
+    expect(pickCandidate(address, [c(address)])).not.toBeNull();
+  });
+
+  it("別の町・町名だけの一致は採用しない", () => {
+    expect(pickCandidate("栃木県那須郡那須町大島1042-1", [c("栃木県那須町")])).toBeNull();
+    expect(pickCandidate("栃木県那須郡那須町大島1042-1", [c("栃木県那珂川町大島１０４２番地")])).toBeNull();
+    expect(pickCandidate("大分県玖珠郡九重町町田1-2", [c("大分県九重町")])).toBeNull();
+  });
+
+  it.each([
+    ["群馬県", "佐波郡", "玉村町", "下新田201"],
+    ["富山県", "中新川郡", "上市町", "法音寺1"],
+    ["北海道", "余市郡", "余市町", "朝日町1"],
+    ["奈良県", "吉野郡", "下市町", "下市1"],
+    ["佐賀県", "杵島郡", "大町町", "大町1"],
+  ])("名前に市・町・村が入る町も、町名だけの一致は採用しない: %s%s%s", (pref, county, town, rest) => {
+    for (const query of [`${pref}${county}${town}${rest}`, `${pref}${town}${rest}`]) {
+      expect(pickCandidate(query, [c(`${pref}${town}`)]), query).toBeNull();
+      expect(pickCandidate(query, [c(`${pref}${town}${rest}`)]), query).not.toBeNull();
+    }
+  });
+
+  it("市の下の「町」で始まる町名を、市の名前に含めない", () => {
+    expect(pickCandidate("群馬県沼田市町田町1-2", [c("群馬県沼田市町田町１番地")])).not.toBeNull();
+    expect(pickCandidate("群馬県沼田市町田町1-2", [c("群馬県沼田市")])).toBeNull();
+  });
+});
+
 describe("geocodePlaces", () => {
   beforeEach(async () => {
     await seed();
