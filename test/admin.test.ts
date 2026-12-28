@@ -4,15 +4,17 @@ import type {
   AdminInboxResponse,
   AdminItemListResponse,
   AdminItemResponse,
+  AdminItemSummary,
   AdminPlaceResponse,
   AdminSettingsResponse,
   ItemDetailResponse,
   ItemListResponse,
 } from "../src/domain/api";
-import { filterAdminItems } from "../src/domain/admin";
+import { countGaps, countStatuses, filterAdminItems, gapsOf, itemGaps, originInputError, type ItemGap } from "../src/domain/admin";
 import type { PublishStatus } from "../src/domain/model";
 import { missingForPublish } from "../src/domain/publish";
 import { app } from "../src/server/app";
+import { listAdminItems } from "../src/server/repo";
 import { get, ORIGIN, parentLogin, seed, sendJson } from "./helpers";
 
 beforeEach(seed);
@@ -112,7 +114,7 @@ describe("候補の編集", () => {
     expect(items.find((i) => i.id === "it-gym-spot")).toMatchObject({ title_reading: null, place_address: null });
 
     const ids = (query: string, status: PublishStatus | null = null) =>
-      filterAdminItems(items, { status, query }).map((i) => i.id);
+      filterAdminItems(items, { status, gap: null, query }).map((i) => i.id);
     // 読み（カタカナで打っても一致）
     expect(ids("スイゾクカン")).toEqual(["it-aquarium-spot"]);
     // 住所（全角数字・空白区切りの AND）
@@ -123,6 +125,105 @@ describe("候補の編集", () => {
     expect(ids("森林公園", "hidden")).toEqual(["it-hidden"]);
     // 空の検索は状態の絞り込みだけ
     expect(ids("  ")).toHaveLength(items.length);
+  });
+
+  it("一覧の足りないものは編集画面の判定と一致し、写真は表示中だけを数える", async () => {
+    const headers = await parentLogin();
+    const media = (id: string, itemId: string | null, status: string, placeId: string | null = null) =>
+      env.DB.prepare(
+        `INSERT INTO media (id, r2_key, item_id, place_id, kind, content_type, byte_size, sha256, status, created_at)
+         VALUES (?, ?, ?, ?, 'venue', 'image/png', 1, ?, ?, 'x')`,
+      ).bind(id, `media/${id}`, itemId, placeId, id, status);
+    const spot = (id: string, placeId: string | null, facility: string, experience: string) =>
+      env.DB.prepare(
+        `INSERT INTO items (id, kind, place_id, title, rain_policy, publish_status, facility_tags_status, experience_tags_status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'ok', 'hidden', ?, ?, 'x', 'x')`,
+        // 常設スポットは DB が場所を必須にしているため、場所なしは event で確かめる
+      ).bind(id, placeId ? "spot" : "event", placeId, id, facility, experience);
+    const tag = (id: string, tagId: string) => env.DB.prepare("INSERT INTO item_tags (item_id, tag_id) VALUES (?, ?)").bind(id, tagId);
+    await env.DB.batch([
+      media("m1", "it-science-spot", "active"),
+      media("m2", "it-science-spot", "active"),
+      media("m3", "it-science-spot", "pending"),
+      media("m4", "it-science-spot", "hidden"),
+      media("m5", "it-park-spot", "pending"),
+      media("m6", "it-park-spot", "hidden"),
+      media("m7", null, "active", "pl-sample-kids"),
+      spot("t-no-place", null, "assessed", "assessed"),
+      tag("t-no-place", "park"),
+      spot("t-retired-tag", "pl-sample-park", "assessed", "assessed"),
+      tag("t-retired-tag", "retired_tag"),
+      spot("t-half-tags", "pl-sample-park", "unassessed", "assessed"),
+      tag("t-half-tags", "park"),
+      spot("t-ok", "pl-sample-park", "assessed", "assessed"),
+      tag("t-ok", "park"),
+      tag("t-ok", "retired_tag"),
+    ]);
+
+    const { items }: AdminItemListResponse = await (await get("/api/admin/items", { headers })).json();
+    const of = (id: string) => items.find((i) => i.id === id)!;
+    expect(of("it-science-spot")).toMatchObject({ missing: [], active_photo_count: 2 });
+    expect(of("it-park-spot")).toMatchObject({ missing: [], active_photo_count: 0 });
+    // 場所に付いた写真は、お出かけ先の写真に数えない
+    expect(of("it-kids-spot").active_photo_count).toBe(0);
+    expect(of("it-gym-spot").missing).toEqual(["rain", "position"]);
+    expect(of("it-farm-spot").missing).toEqual(["position", "tags"]);
+    expect(of("it-draft").missing).toEqual(["rain", "tags"]);
+    expect(of("t-no-place")).toMatchObject({ missing: ["position"], place_name: null });
+    expect(of("t-retired-tag").missing).toEqual(["tags"]);
+    expect(of("t-half-tags").missing).toEqual(["tags"]);
+    expect(of("t-ok").missing).toEqual([]);
+
+    for (const item of items) {
+      const one = await adminItem(item.id, headers);
+      expect(item.missing, item.id).toEqual(missingForPublish(one));
+      expect(item.active_photo_count, item.id).toBe(one.media.filter((m) => m.status === "active").length);
+    }
+    // 判定に使った列は返さない
+    expect(Object.keys(of("t-ok")).sort()).toEqual(
+      ["active_photo_count", "id", "missing", "place_address", "place_id", "place_name", "publish_status", "title", "title_reading", "updated_at"],
+    );
+    // 家族向けの API には出さない
+    for (const path of ["/api/items", "/api/items/it-science-spot", "/api/map-items"]) {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain('"active_photo_count"');
+      expect(text).not.toContain('"missing"');
+    }
+  });
+
+  it("一覧の座標の片方だけがない場所も、位置なしとして扱う", () => {
+    // DB は片方だけの座標を受け付けないため、判定の関数で確かめる
+    const item = { rain_policy: "ok", facility_tags_status: "assessed", experience_tags_status: "assessed" } as const;
+    expect(missingForPublish({ item, place: { latitude: 35, longitude: null }, tag_ids: ["park"] })).toEqual(["position"]);
+  });
+
+  it("一覧が発行する SQL の数は、件数によらない", async () => {
+    const count = async () => {
+      let n = 0;
+      const DB = new Proxy(env.DB, {
+        get(target, key) {
+          const value = Reflect.get(target, key);
+          if (key === "prepare") {
+            return (sql: string) => {
+              n++;
+              return target.prepare(sql);
+            };
+          }
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      await listAdminItems(DB);
+      return n;
+    };
+    const before = await count();
+    await env.DB.batch(
+      Array.from({ length: 30 }, (_, i) =>
+        env.DB.prepare("INSERT INTO items (id, kind, place_id, title, created_at, updated_at) VALUES (?, 'spot', 'pl-sample-park', 'x', 'x', 'x')").bind(`many-${i}`),
+      ),
+    );
+    expect(await count()).toBe(before);
   });
 
   it("読みを保存でき、空にすると NULL。ひらがな以外は 400", async () => {
@@ -230,6 +331,91 @@ describe("候補の編集", () => {
     expect(
       (await sendJson("POST", "/api/admin/items", { title: "x", place_id: "pl-sample-park", new_place_name: "y" }, headers)).status,
     ).toBe(400);
+  });
+});
+
+describe("一覧の絞り込み", () => {
+  const summary = (id: string, over: Partial<AdminItemSummary>): AdminItemSummary => ({
+    id,
+    title: id,
+    title_reading: null,
+    publish_status: "published",
+    place_id: null,
+    updated_at: "x",
+    place_name: null,
+    place_address: null,
+    missing: [],
+    active_photo_count: 1,
+    ...over,
+  });
+  const items = [
+    summary("もりの公園", { missing: ["rain", "tags"], active_photo_count: 0 }),
+    summary("うみの公園", { missing: ["rain"] }),
+    summary("もりの工房", { publish_status: "draft", missing: ["rain", "position"], active_photo_count: 0 }),
+    summary("まちの工房", { publish_status: "hidden" }),
+  ];
+
+  it("状態・足りないもの・検索語のすべてに合うものだけを返す", () => {
+    const ids = (status: PublishStatus | null, gap: ItemGap | null, query: string) =>
+      filterAdminItems(items, { status, gap, query }).map((i) => i.id);
+    expect(gapsOf(items[0]!)).toEqual(["rain", "tags", "photo"]);
+    expect(ids(null, "rain", "")).toEqual(["もりの公園", "うみの公園", "もりの工房"]);
+    expect(ids("published", "rain", "")).toEqual(["もりの公園", "うみの公園"]);
+    expect(ids("published", "rain", "モリ")).toEqual(["もりの公園"]);
+    expect(ids(null, "photo", "工房")).toEqual(["もりの工房"]);
+    expect(ids("hidden", "photo", "")).toEqual([]);
+  });
+
+  it("状態の件数は足りないものと検索語で絞ったあとの数で、選んだ結果の数と一致する", () => {
+    expect(countStatuses(items, { gap: null, query: "" })).toEqual({ all: 4, draft: 1, published: 2, hidden: 1 });
+    expect(countStatuses(items, { gap: "photo", query: "もり" })).toEqual({ all: 2, draft: 1, published: 1, hidden: 0 });
+    for (const gap of [null, ...itemGaps]) {
+      for (const query of ["", "もり", "工房", "ない"]) {
+        const counts = countStatuses(items, { gap, query });
+        expect(counts.all).toBe(filterAdminItems(items, { status: null, gap, query }).length);
+        for (const status of ["draft", "published", "hidden"] as const) {
+          expect(counts[status]).toBe(filterAdminItems(items, { status, gap, query }).length);
+        }
+      }
+    }
+  });
+
+  it("件数は状態と検索語で絞ったあとの数で、選んだ結果の数と一致する", () => {
+    expect(countGaps(items, { status: null, query: "" })).toEqual({ rain: 3, position: 1, tags: 1, photo: 2 });
+    expect(countGaps(items, { status: "published", query: "もり" })).toEqual({ rain: 1, position: 0, tags: 1, photo: 1 });
+    for (const status of [null, "draft", "published", "hidden"] as const) {
+      for (const query of ["", "もり", "工房", "ない"]) {
+        const counts = countGaps(items, { status, query });
+        for (const gap of itemGaps) expect(counts[gap]).toBe(filterAdminItems(items, { status, gap, query }).length);
+      }
+    }
+  });
+});
+
+describe("出発地の入力の誤り", () => {
+  it("数字でない・範囲の外・片方だけ・登録済みの位置の消去を、保存の前に見つける", () => {
+    const field = (lat: string, lng: string, registered = true) => originInputError(lat, lng, registered)?.field ?? null;
+    expect(field("35.1", "139.1")).toBeNull();
+    expect(field("0", "0")).toBeNull();
+    expect(field("", "", false)).toBeNull();
+    expect(field("", "")).toBe("latitude");
+    expect(field("あ", "139")).toBe("latitude");
+    expect(field("91", "139")).toBe("latitude");
+    expect(field("35", "")).toBe("longitude");
+    expect(field("35", "181")).toBe("longitude");
+    for (const sign of ["", "-"]) {
+      expect(field(`${sign}90`, `${sign}180`)).toBeNull();
+      expect(field(`${sign}90.000001`, "139")).toBe("latitude");
+      expect(field("35", `${sign}180.000001`)).toBe("longitude");
+      expect(field(`${sign}Infinity`, "139")).toBe("latitude");
+      expect(field("35", `${sign}Infinity`)).toBe("longitude");
+    }
+    // 空白だけは空欄と同じ
+    expect(field(" ", "　", false)).toBeNull();
+    expect(field(" ", "　")).toBe("latitude");
+    expect(field("", "139", false)).toBe("latitude");
+    expect(field(" ", "139")).toBe("latitude");
+    expect(field("35", " ", false)).toBe("longitude");
   });
 });
 

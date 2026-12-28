@@ -156,6 +156,10 @@ export interface AdminItemSummary
   place_name: string | null;
   /** 場所の住所（文字列検索の対象） */
   place_address: string | null;
+  /** 公開の前に決めるもののうち、決まっていないもの */
+  missing: MissingKind[];
+  /** この候補の表示中の写真の枚数（確認待ち・非公開と、場所の写真は数えない） */
+  active_photo_count: number;
 }
 
 export interface AdminItemListResponse {

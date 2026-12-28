@@ -38,7 +38,7 @@ export function AdminNewItemPage() {
   }
 
   return (
-    <AdminFrame title="お出かけ先を追加">
+    <AdminFrame title="お出かけ先を追加" back>
       <section className="section">
         <h2 className="admin-subtitle">1 件ずつ追加する</h2>
         <p className="muted">

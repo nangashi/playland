@@ -11,6 +11,7 @@ import type {
   TravelEstimateRecord,
 } from "../domain/model";
 import type { AdminItemSummary } from "../domain/api";
+import { missingForPublish } from "../domain/publish";
 import { homeDistanceKm, originOf, type LatLng } from "../domain/trip";
 
 /**
@@ -39,19 +40,42 @@ export async function listPublishedItems(db: D1Database): Promise<ItemRecord[]> 
 
 /**
  * 管理画面の一覧用。公開状態を問わず、下書き→公開→非表示、それぞれ更新の新しい順。
- * 文字列の絞り込みは画面側で行う（filterAdminItems）ため、検索対象の読み・住所も返す
+ * 絞り込みは画面側で行う（filterAdminItems）ため、検索対象の読み・住所と、足りないものも返す。
+ * 候補の件数によらず、発行する SQL は 2 つ
  */
 export async function listAdminItems(db: D1Database): Promise<AdminItemSummary[]> {
-  const { results } = await db
-    .prepare(
-      `SELECT i.id, i.title, i.title_reading, i.publish_status, i.place_id, p.name AS place_name,
-              p.address_text AS place_address, i.updated_at
-         FROM items i LEFT JOIN places p ON p.id = i.place_id
-        ORDER BY CASE i.publish_status WHEN 'draft' THEN 0 WHEN 'published' THEN 1 ELSE 2 END,
-                 i.updated_at DESC, i.id`,
-    )
-    .all<AdminItemSummary>();
-  return results;
+  const [{ results }, tags] = await Promise.all([
+    db
+      .prepare(
+        `SELECT i.id, i.title, i.title_reading, i.publish_status, i.place_id, p.name AS place_name,
+                p.address_text AS place_address, i.updated_at,
+                (SELECT COUNT(*) FROM media m WHERE m.item_id = i.id AND m.status = 'active') AS active_photo_count,
+                i.rain_policy, i.facility_tags_status, i.experience_tags_status, p.latitude, p.longitude
+           FROM items i LEFT JOIN places p ON p.id = i.place_id
+          ORDER BY CASE i.publish_status WHEN 'draft' THEN 0 WHEN 'published' THEN 1 ELSE 2 END,
+                   i.updated_at DESC, i.id`,
+      )
+      .all<
+        Omit<AdminItemSummary, "missing"> &
+          Pick<ItemRecord, "rain_policy" | "facility_tags_status" | "experience_tags_status"> &
+          Pick<PlaceRecord, "latitude" | "longitude">
+      >(),
+    listItemTags(db),
+  ]);
+  const tagIds = new Map<string, string[]>();
+  for (const t of tags) {
+    const ids = tagIds.get(t.item_id);
+    if (ids) ids.push(t.tag_id);
+    else tagIds.set(t.item_id, [t.tag_id]);
+  }
+  return results.map(({ rain_policy, facility_tags_status, experience_tags_status, latitude, longitude, ...summary }) => ({
+    ...summary,
+    missing: missingForPublish({
+      item: { rain_policy, facility_tags_status, experience_tags_status },
+      place: { latitude, longitude },
+      tag_ids: tagIds.get(summary.id) ?? [],
+    }),
+  }));
 }
 
 export async function getItem(db: D1Database, id: string): Promise<ItemRecord | null> {
