@@ -996,7 +996,8 @@ button.link-button {
 }
 
 .map {
-  height: 65vh;
+  height: 72vh;
+  height: 72svh;
   min-height: 320px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
@@ -1016,46 +1017,75 @@ button.link-button {
   color: var(--muted);
 }
 
-.leaflet-container {
+/* MapLibre の既定の書体指定より優先する */
+.map.maplibregl-map {
   font: inherit;
 }
 
-.venue-marker {
-  position: relative;
-  width: 32px;
-  height: 36px;
+/* 出典が右上の拡大・縮小ボタンに重ならないようにする */
+.map .maplibregl-ctrl-top-left {
+  max-width: calc(100% - 50px);
 }
 
+.map .maplibregl-ctrl-attrib {
+  font-size: 11px;
+}
+
+/* 背景地図は常に明るいので、ピンの色はダークモードでも変えない。
+   位置（position・transform）は MapLibre が付けるので、ここでは指定しない */
+.venue-marker {
+  width: 40px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0f6e66;
+  cursor: pointer;
+}
+
+.venue-marker:hover {
+  z-index: 1;
+}
+
+.venue-marker.is-selected {
+  z-index: 1;
+  color: #c77700;
+}
+
+.venue-marker:focus-visible,
+.cluster-marker:focus-visible {
+  z-index: 1;
+  outline: 3px solid #1f2328;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* 大きさは map/pin.ts の PIN_SIZE・SELECTED_PIN_SIZE と合わせる */
 .venue-pin {
   position: absolute;
-  left: 6px;
-  top: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  background: var(--accent);
-  border: 2px solid #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
-}
-
-.venue-marker.is-approx .venue-pin {
-  background: #fff;
-  border: 2px dashed var(--accent);
+  left: 50%;
+  bottom: 0;
+  width: 30px;
+  height: 38px;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4));
 }
 
 .venue-marker.is-selected .venue-pin {
-  background: var(--save);
-  width: 24px;
-  height: 24px;
-  left: 4px;
-  top: 0;
+  width: 36px;
+  height: 46px;
+}
+
+.venue-pin svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .venue-count {
   position: absolute;
-  right: -6px;
-  top: -6px;
+  right: -4px;
+  top: 0;
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
@@ -1070,50 +1100,102 @@ button.link-button {
 
 .venue-star {
   position: absolute;
-  left: -6px;
-  top: -8px;
-  color: var(--save);
+  left: -4px;
+  top: -2px;
+  color: #c77700;
   font-size: 15px;
-  text-shadow: 0 0 2px #fff;
+  line-height: 1.2;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff;
+}
+
+.venue-label {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  display: -webkit-box;
+  width: max-content;
+  max-width: 110px;
+  padding: 1px 2px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  transform: translateX(-50%);
+  color: #1f2328;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  text-shadow:
+    1px 0 #fff, -1px 0 #fff, 0 1px #fff, 0 -1px #fff,
+    1px 1px #fff, -1px 1px #fff, 1px -1px #fff, -1px -1px #fff,
+    0 0 3px #fff;
+}
+
+/* 大きさを測れるように、display ではなく visibility で隠す */
+.venue-label.is-hidden {
+  visibility: hidden;
 }
 
 .cluster-marker {
   width: 44px;
   height: 44px;
+  padding: 0;
+  border: 3px solid #fff;
   border-radius: 50%;
-  border: 2px dashed var(--accent);
-  background: #fff;
-  color: #1f2328;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  line-height: 1;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
-}
-
-.cluster-marker span {
-  font-size: 15px;
+  background: #0f6e66;
+  color: #fff;
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
 }
 
-.cluster-marker small {
-  font-size: 10px;
+.cluster-marker:focus-visible {
+  border-radius: 50%;
 }
 
+/* 選んだ場所のカード。地図の下端に重ね、高いときは中だけをスクロールする */
 .map-sheet {
-  position: relative;
-  margin-top: 8px;
-  padding: 8px;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  max-height: 55%;
+  overflow: hidden;
   border-radius: var(--radius);
   background: var(--surface-2);
   border: 1px solid var(--border);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.3);
+}
+
+.map-sheet-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-left: 10px;
+}
+
+.map-sheet-head .map-sheet-title {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 0;
+}
+
+.map-sheet-body {
+  min-height: 0;
+  padding: 0 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .map-sheet-close {
-  position: absolute;
-  right: 4px;
-  top: 2px;
-  width: 36px;
+  flex: none;
+  width: 40px;
   height: 36px;
   border: 0;
   background: transparent;
@@ -1122,7 +1204,7 @@ button.link-button {
 }
 
 .map-sheet-title {
-  margin: 2px 40px 6px 2px;
+  margin: 2px 2px 6px;
   font-size: 14px;
 }
 
@@ -1131,7 +1213,7 @@ button.link-button {
 }
 
 .map-sheet-venue > .muted {
-  margin: -4px 2px 6px;
+  margin: 0 2px 6px;
   font-size: 12px;
 }
 
@@ -1162,16 +1244,6 @@ button.link-button {
 .page-title {
   margin: 12px 0;
   font-size: 18px;
-}
-
-.admin-title {
-  text-align: left;
-  margin-bottom: 4px;
-}
-
-.admin-lead {
-  margin: 0 0 12px;
-  font-size: 13px;
 }
 
 /* やれることごとのタブ */
@@ -1226,13 +1298,6 @@ button.link-button {
   color: var(--accent-text);
 }
 
-.admin-session {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-}
-
 .admin-back {
   margin: 0 0 8px;
   font-size: 13px;
@@ -1267,7 +1332,7 @@ button.link-button {
   padding-left: 1.4em;
 }
 
-/* 候補の一覧 */
+/* お出かけ先の一覧 */
 .admin-list-tools {
   display: flex;
   flex-wrap: wrap;
@@ -1399,18 +1464,6 @@ button.link-button {
   gap: 6px;
 }
 
-.tag-group-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.tag-group-head select {
-  width: auto !important;
-}
-
 .tag-group .chip-row {
   display: flex;
   flex-wrap: wrap;
@@ -1418,7 +1471,14 @@ button.link-button {
 }
 
 .tag-group .chip {
+  position: relative;
   cursor: pointer;
+}
+
+/* チェックボックスは見えないので、チップの側に枠を出す */
+.tag-group .chip:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .mode-block {
@@ -1428,7 +1488,7 @@ button.link-button {
   border-bottom: 1px dashed var(--border);
 }
 
-.mode-block h3 {
+.mode-block h2 {
   margin: 0;
   font-size: 14px;
 }
@@ -1480,7 +1540,7 @@ button.link-button {
   font-size: 12px;
 }
 
-/* 「非表示にする」の下に重ねる */
+/* 「非公開にする」の下に重ねる */
 .gallery .photo-cover {
   position: absolute;
   right: 4px;
@@ -1629,23 +1689,230 @@ button.link-button {
   margin: 0 auto;
 }
 
-/* 承認待ち */
-.inbox-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 12px 14px;
+/* 空のときも読み上げのために残し、並びの間隔には数えない */
+.save-live:empty {
+  position: absolute;
 }
 
-.inbox-head {
+/* 確認する */
+.inbox-notice {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--ok);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ok);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.inbox-nav {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.inbox-nav strong {
+  margin-right: auto;
+}
+
+.inbox-list {
+  max-height: 50vh;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  list-style: none;
+}
+
+.inbox-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.inbox-list button {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.inbox-list button[aria-current] {
+  background: var(--accent-soft);
+  font-weight: 700;
+}
+
+.inbox-title {
+  margin: 14px 0 2px;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.inbox-place,
+.inbox-description {
+  margin: 4px 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.inbox-place .tag {
+  margin-left: 6px;
+}
+
+.inbox-decide {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.inbox-decide h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.decide-row {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 10px 0;
+}
+
+.decide-row + .decide-row {
+  border-top: 1px solid var(--border);
+}
+
+.decide-row > .pin-picker {
+  width: 100%;
+}
+
+.decide-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+}
+
+.decide-mark {
+  width: 1em;
+  font-weight: 700;
+}
+
+.decide-value {
+  color: var(--warn);
+}
+
+.is-done .decide-mark {
+  color: var(--ok);
+}
+
+.is-done .decide-value {
+  color: var(--text);
+}
+
+.rain-choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 100%;
+  max-width: 420px;
+}
+
+.rain-choices .secondary-button {
+  min-height: 44px;
+  padding: 0 4px;
+}
+
+.rain-choices .is-chosen {
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.decide-actions,
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.inbox-head .section-title {
+/* 内容の最後に置いて下端に張り付かせる（最後まで送れば、操作欄の下に隠れる内容はない） */
+.inbox-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: grid;
+  gap: 6px;
+  margin: 12px -16px 0;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.inbox-bar p {
   margin: 0;
+}
+
+.inbox-bar .inbox-bar-name {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-bar-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.inbox-bar-buttons {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 8px;
+}
+
+.inbox-bar-buttons button {
+  flex-direction: column;
+  min-height: 48px;
+  padding: 4px 6px;
+  font-size: 15px;
+}
+
+.inbox-bar-buttons small {
+  font-size: 11px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.secondary-button:disabled {
+  opacity: 0.6;
+}
+
+.admin-dialog {
+  width: min(400px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.admin-dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+.admin-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 .inbox-empty {
@@ -1655,10 +1922,24 @@ button.link-button {
 }
 
 .inbox-facts {
-  margin: 8px 0;
-  padding-left: 20px;
-  font-size: 14px;
-  line-height: 1.6;
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+
+.inbox-facts div {
+  display: grid;
+  grid-template-columns: 6em 1fr;
+  gap: 8px;
+}
+
+.inbox-facts dt {
+  color: var(--muted);
+}
+
+.inbox-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .inbox-review {
@@ -1755,8 +2036,4 @@ button.link-button {
 .inbox-photo-credit {
   display: block;
   color: var(--muted);
-}
-
-.inbox-actions {
-  align-items: center;
 }

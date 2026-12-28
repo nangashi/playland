@@ -74,6 +74,12 @@ export async function getPlace(db: D1Database, id: string): Promise<PlaceRecord 
   return db.prepare(`SELECT ${PLACE_COLUMNS} FROM places WHERE id = ?`).bind(id).first<PlaceRecord>();
 }
 
+/** この場所を使う公開中の候補があるか */
+export async function isPlacePublished(db: D1Database, placeId: string): Promise<boolean> {
+  const row = await db.prepare(`SELECT 1 AS ok FROM items WHERE place_id = ? AND publish_status = 'published' LIMIT 1`).bind(placeId).first();
+  return row !== null;
+}
+
 export async function listPlaces(db: D1Database): Promise<PlaceRecord[]> {
   return (await db.prepare(`SELECT ${PLACE_COLUMNS} FROM places ORDER BY name, id`).all<PlaceRecord>()).results;
 }
@@ -235,7 +241,7 @@ export async function removeHidden(db: D1Database, itemId: string) {
   await db.prepare(`DELETE FROM hidden_items WHERE item_id = ?`).bind(itemId).run();
 }
 
-// ---- 承認待ち ----
+// ---- 確認待ち ----
 
 /** 下書きの候補と、採用待ちの写真がある候補（古い順）。出典の根拠・要確認も添える */
 export async function listInbox(db: D1Database): Promise<AdminInboxEntry[]> {

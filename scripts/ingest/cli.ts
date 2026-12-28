@@ -6,12 +6,12 @@
  *   pnpm ingest export-known --target local           照合用の既存データを書き出す
  *   pnpm ingest validate <bundle.json>                形式・根拠・整合の検証（DB を見ない）
  *   pnpm ingest run      <bundle.json> --target local [--photos <photos.json>]
- *                                                     検証→下書きで登録→座標→距離→写真を採用待ちで保存（通常はこれだけ）
+ *                                                     検証→確認待ちで登録→座標→距離→写真を確認待ちで保存（通常はこれだけ）
  *   pnpm ingest preview  <bundle.json> --target local 新規・既存・要確認・エラーの一覧
- *   pnpm ingest apply    <bundle.json> --target local [--accept 1,3|all]  下書きで登録
+ *   pnpm ingest apply    <bundle.json> --target local [--accept 1,3|all]  確認待ちで登録
  *   pnpm ingest geocode  --target local [--apply]      住所から座標を取得（国土地理院 住所検索）
  *   pnpm ingest distances --target local               すべての場所の自宅からの距離を計算し直す
- *   pnpm ingest photos-fetch <photos.json> --target local           写真の候補を取得し、採用待ちで保存
+ *   pnpm ingest photos-fetch <photos.json> --target local           写真の候補を取得し、確認待ちで保存
  *   pnpm ingest enrich-export  --target local [--all]  空欄の残る候補を書き出す（既定は管理画面で追加した候補）
  *   pnpm ingest enrich-validate <enrich.json>          補足用 JSON の検証（DB を見ない）
  *   pnpm ingest enrich-preview  <enrich.json> --target local   埋める項目・変えない項目の一覧
@@ -27,8 +27,8 @@
  * 本番への書き込み（run / apply / geocode --apply / distances / photos-fetch / enrich-apply / retag-apply）には --confirm が必要。
  * 終了コードは README.md の「候補の取り込み」を参照。
  *
- * 取り込んだ候補は下書き、写真は採用待ちで保存され、家族の画面には出ない。
- * 親は管理画面の「承認待ち」（/admin/inbox）で内容と写真を確認し、公開・見送りを決める。
+ * 取り込んだ候補は確認待ち、写真も確認待ちで保存され、家族の画面には出ない。
+ * 親は管理画面の「確認する」（/admin/inbox）で内容と写真を確認し、公開・見送りを決める。
  */
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -95,7 +95,7 @@ async function main(): Promise<number> {
     case "preview":
       return withDb((db) => preview(db, requireFile()));
     case "run":
-      return withDb((db, env) => runAll(db, env.MEDIA, requireFile()), "候補の登録（下書き）");
+      return withDb((db, env) => runAll(db, env.MEDIA, requireFile()), "候補の登録（確認待ち）");
     case "apply":
       return withDb((db) => apply(db, requireFile()), "候補の登録");
     case "geocode":
@@ -103,7 +103,7 @@ async function main(): Promise<number> {
     case "distances":
       return withDb((db) => distances(db), "自宅からの距離の保存");
     case "photos-fetch":
-      return withDb((db, env) => photosFetch(db, env.MEDIA, requireFile()), "写真の保存（採用待ち）");
+      return withDb((db, env) => photosFetch(db, env.MEDIA, requireFile()), "写真の保存（確認待ち）");
     case "enrich-export":
       return withDb((db) => enrichExport(db));
     case "enrich-validate":
@@ -208,7 +208,7 @@ async function preview(db: D1Database, path: string): Promise<number> {
   console.log(
     `\n新規 ${result.counts.new} / 既存 ${result.counts.existing} / 要確認 ${result.counts.review} / エラー ${result.counts.error}`,
   );
-  console.log("run（または apply --accept all）では要確認も含めて下書きで登録し、親が承認待ちの画面で確認します。");
+  console.log("run（または apply --accept all）では要確認も含めて確認待ちで登録し、親が確認画面で確かめます。");
   return 0;
 }
 
@@ -228,7 +228,7 @@ async function apply(db: D1Database, path: string): Promise<number> {
 }
 
 function printApplyResult(result: Awaited<ReturnType<typeof applyBundle>>) {
-  const label = { inserted: "下書きで登録", skipped_existing: "既存のため変更なし", skipped_review: "要確認のため未登録", error: "失敗" };
+  const label = { inserted: "確認待ちで登録", skipped_existing: "既存のため変更なし", skipped_review: "要確認のため未登録", error: "失敗" };
   for (const o of result.outcomes) {
     console.log(`[${label[o.result]}] #${o.index} ${o.title}${o.item_id ? ` (${o.item_id})` : ""}`);
     if (o.reason) console.log(`    ${o.reason}`);
@@ -238,7 +238,7 @@ function printApplyResult(result: Awaited<ReturnType<typeof applyBundle>>) {
 }
 
 /**
- * 取り込みの一連の処理をまとめて行う。候補はすべて下書き・写真は採用待ちで保存するので、家族の画面には出ない。
+ * 取り込みの一連の処理をまとめて行う。候補はすべて確認待ち・写真も確認待ちで保存するので、家族の画面には出ない。
  * 途中で失敗しても、同じコマンドの再実行で続きから完了できる（登録済みの候補・保存済みの写真はスキップ）。
  */
 async function runAll(db: D1Database, bucket: R2Bucket, path: string): Promise<number> {
@@ -251,7 +251,7 @@ async function runAll(db: D1Database, bucket: R2Bucket, path: string): Promise<n
   }
   const photoList = values.photos ? await readPhotoList(values.photos) : null;
 
-  console.log("## 候補の登録（下書き）");
+  console.log("## 候補の登録（確認待ち）");
   const result = await applyBundle(db, raw, { target: parseTarget(values.target), inputHash: hash, accept: "all" });
   printApplyResult(result);
 
@@ -267,11 +267,11 @@ async function runAll(db: D1Database, bucket: R2Bucket, path: string): Promise<n
 
   let photoErrors = 0;
   if (photoList) {
-    console.log("\n## 写真（採用待ち）");
+    console.log("\n## 写真（確認待ち）");
     const outcomes = await fetchAndStagePhotos(db, bucket, photoList);
     photoErrors = outcomes.filter((o) => o.result === "error").length;
   }
-  console.log("\n親の確認: 管理画面の「承認待ち」 /admin/inbox");
+  console.log("\n親の確認: 管理画面の「確認する」 /admin/inbox");
   return result.status === "failed" ? 1 : result.status === "partial" || photoErrors > 0 ? 3 : 0;
 }
 
@@ -315,7 +315,7 @@ async function distances(db: D1Database): Promise<number> {
 async function photosFetch(db: D1Database, bucket: R2Bucket, path: string): Promise<number> {
   const outcomes = await fetchAndStagePhotos(db, bucket, await readPhotoList(path));
   const staged = outcomes.filter((o) => o.result === "staged").length;
-  console.log(`\n${staged} / ${outcomes.length} 件を採用待ちで保存しました。親の確認: 管理画面の「承認待ち」 /admin/inbox`);
+  console.log(`\n${staged} / ${outcomes.length} 件を確認待ちで保存しました。親の確認: 管理画面の「確認する」 /admin/inbox`);
   return outcomes.some((o) => o.result === "error") ? 1 : 0;
 }
 
@@ -443,7 +443,7 @@ async function retagExport(db: D1Database): Promise<number> {
   const out = values.out ?? DEFAULT_RETAG_EXPORT_PATH;
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, JSON.stringify({ exported_at: new Date().toISOString(), tags: TAGS, categories: CATEGORIES, items }, null, 2));
-  console.log(`${out} に書き出しました（候補 ${items.length} 件・非表示を除く）`);
+  console.log(`${out} に書き出しました（候補 ${items.length} 件・非公開を除く）`);
   const unknown = new Map<string, number>();
   for (const i of items) for (const t of i.unknown_tag_ids) unknown.set(t, (unknown.get(t) ?? 0) + 1);
   if (unknown.size > 0) console.log(`未定義のタグ: ${[...unknown].map(([t, n]) => `${t}（${n} 件）`).join(", ")}`);
@@ -486,6 +486,7 @@ const RETAG_LABEL: Record<RetagPlan["status"], string> = {
   stale: "書き出し後に変更あり",
   mismatch: "タイトル不一致",
   not_found: "エラー",
+  no_tags: "タグが 0 件になる",
 };
 
 /** 候補の ID と、JSON での指定（出典キー）。同じなら 1 つだけ */
@@ -531,7 +532,7 @@ async function retagPreview(db: D1Database, path: string): Promise<number> {
   }
   const s = result.summary;
   console.log(
-    `\n対象 ${s.entries} 件: 変更 ${s.update} / 変更なし ${s.unchanged} / 書き出し後に変更あり ${s.stale} / タイトル不一致 ${s.mismatch} / エラー ${s.not_found}`,
+    `\n対象 ${s.entries} 件: 変更 ${s.update} / 変更なし ${s.unchanged} / 書き出し後に変更あり ${s.stale} / タイトル不一致 ${s.mismatch} / タグが 0 件になる ${s.no_tags} / エラー ${s.not_found}`,
   );
   console.log(`item_tags: +${s.item_tags_added} / -${s.item_tags_removed}`);
   const updatable = result.plans.filter((p) => p.status === "update").map((p) => p.index);
@@ -589,6 +590,7 @@ function printRetagApplyResult(result: RetagApplyResult) {
     skipped_not_accepted: "",
     skipped_stale: "書き出し後に変更ありのため未適用",
     skipped_mismatch: "タイトル不一致のため未適用",
+    skipped_no_tags: "公開中のタグが 0 件になるため未適用",
     error: "失敗",
   };
   for (const o of result.outcomes.filter((o) => o.result !== "skipped_not_accepted")) {
@@ -601,7 +603,7 @@ function printRetagApplyResult(result: RetagApplyResult) {
   const s = result.summary;
   console.log(
     `\n結果: ${result.status}（実行 ID ${result.run_id}）付け直し ${s.updated} / 変更なし ${s.unchanged} / 未承認 ${s.not_accepted} / ` +
-      `書き出し後に変更あり ${s.stale} / タイトル不一致 ${s.mismatch} / 失敗 ${s.error}`,
+      `書き出し後に変更あり ${s.stale} / タイトル不一致 ${s.mismatch} / タグが 0 件になる ${s.no_tags} / 失敗 ${s.error}`,
   );
 }
 

@@ -167,7 +167,7 @@ pnpm ingest run      .local/ingest/<batch>.json --target production --confirm --
 pnpm ops backup --target production
 ```
 
-候補は下書き、写真は採用待ちで入り、親が本番のアプリの「承認待ち」（`/admin/inbox`）で公開・見送りを決める。
+候補も写真も確認待ちで入り、親が本番のアプリの「確認する」（`/admin/inbox`）で公開・見送りを決める。
 
 管理画面で追加した候補の空欄を補足するとき（手順は同じスキルの「既存の候補を補足する」）:
 
@@ -175,7 +175,7 @@ pnpm ops backup --target production
 pnpm ingest enrich-export  --target production
 pnpm ingest enrich-preview .local/ingest/<enrich>.json --target production
 pnpm ingest enrich-apply   .local/ingest/<enrich>.json --target production --confirm --accept 0,2
-pnpm ingest photos-fetch   .local/ingest/<photos-enrich>.json --target production --confirm   # 採用待ちで保存
+pnpm ingest photos-fetch   .local/ingest/<photos-enrich>.json --target production --confirm   # 確認待ちで保存
 pnpm ingest geocode --target production --apply --confirm     # 住所を埋めた場所の座標
 pnpm ops backup --target production
 ```

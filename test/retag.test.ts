@@ -154,6 +154,7 @@ describe("retag-preview", () => {
       stale: 0,
       mismatch: 0,
       not_found: 0,
+      no_tags: 0,
       item_tags_added: 2,
       item_tags_removed: 2,
     });
@@ -225,6 +226,31 @@ describe("retag-apply", () => {
     expect(result.outcomes[2]!.warnings.join()).toMatch(/体験タグが空/);
     expect(await itemRow("it-gym-spot")).toMatchObject({ experience_tags_status: "assessed", version: 2 });
     expect(await tagsOf("it-gym-spot")).toEqual(["sports_facility"]);
+  });
+
+  it("公開中の候補の定義済みタグが 0 件になる変更は、失敗として報告して適用しない", async () => {
+    const b = clone();
+    b.entries[2]!.remove = ["vehicles", "climbing", "sports_facility"];
+    const before = [await tagsOf("it-gym-spot"), await itemRow("it-gym-spot")];
+    expect((await previewRetag(env.DB, parsed(b))).plans[2]).toMatchObject({ status: "no_tags", warnings: [] });
+    const result = await apply(b);
+    expect(result.status).toBe("partial");
+    expect(result.outcomes[2]).toMatchObject({ result: "skipped_no_tags", message: expect.stringContaining("0 件") });
+    expect(result.summary).toMatchObject({ updated: 2, no_tags: 1 });
+    expect([await tagsOf("it-gym-spot"), await itemRow("it-gym-spot")]).toEqual(before);
+    const audit = await env.DB.prepare("SELECT 1 FROM audit_log WHERE target_id = 'it-gym-spot'").all();
+    expect(audit.results).toEqual([]);
+
+    // 未定義のタグが残っていても、定義済みのタグがなくなるなら止める
+    const b2 = clone();
+    b2.entries[2]!.remove = ["climbing", "sports_facility"];
+    expect((await previewRetag(env.DB, parsed(b2))).plans[2]).toMatchObject({ status: "no_tags" });
+    expect((await apply(b2, [2])).outcomes[2]).toMatchObject({ result: "skipped_no_tags" });
+    expect(await tagsOf("it-gym-spot")).toEqual(before[0]);
+
+    // 公開中でなければ適用する
+    await env.DB.prepare("UPDATE items SET publish_status = 'draft' WHERE id = 'it-gym-spot'").run();
+    expect((await apply(b, [2])).outcomes[2]).toMatchObject({ result: "updated", after: [] });
   });
 
   it("変更履歴と実行記録を残す", async () => {

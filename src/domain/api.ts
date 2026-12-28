@@ -10,6 +10,7 @@ import type {
   TransportPreferenceRecord,
   TravelEstimateRecord,
 } from "./model";
+import type { MissingKind } from "./publish";
 import type { ModeView } from "./transport";
 
 /** 画面と API で共有するレスポンス型 */
@@ -121,6 +122,8 @@ export interface ErrorResponse {
   error: string;
   /** 版の競合時の最新の版 */
   current_version?: number;
+  /** 公開の条件を満たさず断ったとき（422）の、決まっていないもの */
+  missing?: MissingKind[];
 }
 
 // ---- 管理（親）向け ----

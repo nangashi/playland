@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { idSchema, type TagCategory } from "../domain/model";
-import { CATEGORIES, getTag } from "../domain/tags";
+import { CATEGORIES, getTag, isKnownTagId } from "../domain/tags";
 import { ENRICH_SOURCE_KEY_PREFIX } from "./enrich";
 
 /**
@@ -228,9 +228,10 @@ export interface RetagPlan {
   title: string;
   /**
    * update=タグを変える / unchanged=適用済み（add がすべてあり remove がすべてない）/
-   * stale=書き出し後に候補が変更された / mismatch=タイトルが一致しない / not_found=候補がない
+   * stale=書き出し後に候補が変更された / mismatch=タイトルが一致しない / not_found=候補がない /
+   * no_tags=公開中の候補の定義済みタグが 0 件になる（公開の条件を破るため適用しない）
    */
-  status: "update" | "unchanged" | "stale" | "mismatch" | "not_found";
+  status: "update" | "unchanged" | "stale" | "mismatch" | "not_found" | "no_tags";
   before: string[];
   after: string[];
   /** 実際に足すタグ・外すタグ（すでにある / ないものは含めない） */
@@ -239,7 +240,7 @@ export interface RetagPlan {
   categories_before: string[];
   categories_after: string[];
   reason: string | null;
-  /** stale・mismatch・not_found の説明 */
+  /** stale・mismatch・not_found・no_tags の説明 */
   reasons: string[];
   /** 分類が空になるなどの注意（適用は止めない） */
   warnings: string[];
@@ -250,6 +251,7 @@ export interface RetagItemState {
   id: string;
   title: string;
   version: number;
+  publish_status: string;
   facility_tags_status: string;
   experience_tags_status: string;
   tag_ids: string[];
@@ -267,7 +269,7 @@ export async function loadRetagItem(db: D1Database, entry: RetagEntry): Promise<
   }
   if (itemId === null) return null;
   const row = await db
-    .prepare(`SELECT id, title, version, facility_tags_status, experience_tags_status FROM items WHERE id = ?`)
+    .prepare(`SELECT id, title, version, publish_status, facility_tags_status, experience_tags_status FROM items WHERE id = ?`)
     .bind(itemId)
     .first<Omit<RetagItemState, "tag_ids">>();
   if (!row) return null;
@@ -353,6 +355,15 @@ export function planRetag(entry: RetagEntry, index: number, item: RetagItemState
   }
 
   const after = [...before.filter((t) => !removed.includes(t)), ...added].sort();
+  if (item.publish_status === "published" && !after.some(isKnownTagId)) {
+    return {
+      ...common,
+      status: "no_tags",
+      after: before,
+      categories_after: categoriesBefore,
+      reasons: ["公開中のため、定義済みのタグを 0 件にできません。当てはまるタグを add に加えてください"],
+    };
+  }
   const warnings: string[] = [];
   const removedUnknown = removed.filter((t) => getTag(t) === undefined);
   for (const category of ["facility", "experience"] as const) {
@@ -385,6 +396,7 @@ export interface RetagSummary {
   stale: number;
   mismatch: number;
   not_found: number;
+  no_tags: number;
   /** item_tags の行の増減 */
   item_tags_added: number;
   item_tags_removed: number;
@@ -399,6 +411,7 @@ export function summarize(plans: readonly RetagPlan[]): RetagSummary {
     stale: count("stale"),
     mismatch: count("mismatch"),
     not_found: count("not_found"),
+    no_tags: count("no_tags"),
     item_tags_added: plans.reduce((n, p) => n + p.added.length, 0),
     item_tags_removed: plans.reduce((n, p) => n + p.removed.length, 0),
   };
@@ -468,7 +481,7 @@ export interface RetagOutcome {
   ref: string;
   item_id: string | null;
   title: string;
-  result: "updated" | "unchanged" | "skipped_not_accepted" | "skipped_stale" | "skipped_mismatch" | "error";
+  result: "updated" | "unchanged" | "skipped_not_accepted" | "skipped_stale" | "skipped_mismatch" | "skipped_no_tags" | "error";
   before: string[];
   after: string[];
   added: string[];
@@ -492,18 +505,18 @@ export interface RetagApplyResult {
   started_at: string;
   finished_at: string;
   outcomes: RetagOutcome[];
-  summary: { updated: number; unchanged: number; not_accepted: number; stale: number; mismatch: number; error: number };
+  summary: { updated: number; unchanged: number; not_accepted: number; stale: number; mismatch: number; no_tags: number; error: number };
 }
 
 /** 適用しなかった（承認されたのに書けなかった）結果 */
-const FAILED_RESULTS: ReadonlySet<RetagOutcome["result"]> = new Set(["skipped_stale", "skipped_mismatch", "error"]);
+const FAILED_RESULTS: ReadonlySet<RetagOutcome["result"]> = new Set(["skipped_stale", "skipped_mismatch", "skipped_no_tags", "error"]);
 
 /**
  * 承認されたエントリのタグを付け直す。preview の後に状況が変わりうるので、ここでも DB と比べ直す。
  * 候補ごとに 1 トランザクション。同じ入力の再実行は、適用済みのエントリを「変更なし」にする。
  *
  * status: 承認したエントリがすべて適用済み・変更なし → completed、一部だけ適用できた → partial、
- * 適用できたものがなく失敗（書き出し後の変更・タイトル不一致・候補なし・DB エラー）がある → failed
+ * 適用できたものがなく失敗（書き出し後の変更・タイトル不一致・公開中のタグが 0 件・候補なし・DB エラー）がある → failed
  */
 export async function applyRetag(db: D1Database, raw: unknown, options: RetagApplyOptions): Promise<RetagApplyResult> {
   const now = options.now ?? (() => new Date());
@@ -543,9 +556,15 @@ export async function applyRetag(db: D1Database, raw: unknown, options: RetagApp
       continue;
     }
     if (plan.status !== "update") {
-      const result = ({ not_found: "error", stale: "skipped_stale", mismatch: "skipped_mismatch", unchanged: "unchanged" } as const)[
-        plan.status
-      ];
+      const result = (
+        {
+          not_found: "error",
+          stale: "skipped_stale",
+          mismatch: "skipped_mismatch",
+          no_tags: "skipped_no_tags",
+          unchanged: "unchanged",
+        } as const
+      )[plan.status];
       outcomes.push({ ...base, result });
       continue;
     }
@@ -583,6 +602,7 @@ export async function applyRetag(db: D1Database, raw: unknown, options: RetagApp
     not_accepted: count("skipped_not_accepted"),
     stale: count("skipped_stale"),
     mismatch: count("skipped_mismatch"),
+    no_tags: count("skipped_no_tags"),
     error: count("error"),
   };
   const failures = outcomes.filter((o) => FAILED_RESULTS.has(o.result));
@@ -603,7 +623,7 @@ export async function applyRetag(db: D1Database, raw: unknown, options: RetagApp
       summary.updated,
       summary.unchanged + summary.not_accepted,
       summary.stale + summary.mismatch,
-      summary.error,
+      summary.no_tags + summary.error,
       failures.length > 0
         ? failures
             .map((o) => `#${o.index}: ${o.message}`)

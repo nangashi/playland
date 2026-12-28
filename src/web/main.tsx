@@ -10,7 +10,7 @@ import { AdminLoginPage } from "./pages/admin/AdminLoginPage";
 import { AdminNewItemPage, adminNewItemLoader } from "./pages/admin/AdminNewItemPage";
 import { AdminPlacePage, adminPlaceLoader } from "./pages/admin/AdminPlacePage";
 import { AdminSettingsPage, adminSettingsLoader } from "./pages/admin/AdminSettingsPage";
-import { AdminLayout, adminLayoutLoader } from "./pages/admin/common";
+import { AdminLayout, adminLayoutLoader, adminLogoutLoader } from "./pages/admin/common";
 import { ErrorPage } from "./pages/ErrorPage";
 import { ItemPage, itemLoader } from "./pages/ItemPage";
 import { RankingPage, rankingLoader } from "./pages/RankingPage";
@@ -29,8 +29,9 @@ const router = createBrowserRouter([
       { path: "/ranking", element: <RankingPage />, loader: rankingLoader },
       { path: "/items/:id", element: <ItemPage />, loader: itemLoader },
       { path: "/admin/login", element: <AdminLoginPage /> },
+      { path: "/admin/logout", loader: adminLogoutLoader },
       {
-        // 管理画面はタブ（承認待ち／候補の一覧／候補を追加／家族の設定）で切り替える。開いたら承認待ちから
+        // 管理画面はタブ（確認する／お出かけ先／追加／設定）で切り替える。開いたら「確認する」から
         path: "/admin",
         element: <AdminLayout />,
         loader: adminLayoutLoader,
