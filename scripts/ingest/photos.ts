@@ -10,7 +10,7 @@ export async function readPhotoList(path: string): Promise<PhotoList> {
   return parsed.data;
 }
 
-/** 候補を取得して、採用待ちで R2・D1 に保存する（親は承認待ちの画面で採用を決める） */
+/** 候補を取得して、確認待ちで R2・D1 に保存する（親は確認画面で残す写真を決める） */
 export async function fetchAndStagePhotos(db: D1Database, bucket: R2Bucket, list: PhotoList): Promise<PhotoStageOutcome[]> {
   const resolve = itemResolver(db);
   const outcomes: PhotoStageOutcome[] = [];

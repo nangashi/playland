@@ -240,23 +240,25 @@ export const mediaPatchSchema = z.union([
   z.object({ cover: z.literal(true) }).strict(),
 ]);
 
+/** 写真の ID の一覧。画面に出る写真はすべて選べるように、上限はどの一覧も同じにする */
 const mediaIdList = z
   .array(idSchema)
-  .max(50)
-  .transform((ids) => [...new Set(ids)])
-  .default([]);
+  .max(500)
+  .transform((ids) => [...new Set(ids)]);
 
 /**
- * 承認待ちの候補への親の判断。publish=公開 / reject=見送り（非表示）/ photos=写真だけ確定（公開済みの候補）。
+ * 確認待ちの候補への親の判断。publish=公開 / reject=見送り（非表示）/ photos=写真だけ確定（公開済みの候補）。
  * accept_media_ids に入れた採用待ちの写真を表示し、入れなかった採用待ちの写真は消す（見送りではすべて消す）。
- * hide_media_ids は表示中の写真のうち非表示にするもの、cover_media_id は一覧の 1 枚にする写真（見送りではどちらも無視する）
+ * hide_media_ids は表示中の写真のうち非表示にするもの、cover_media_id は一覧の 1 枚にする写真（見送りではどちらも無視する）。
+ * pending_media_ids は画面に出ていた採用待ちの写真すべて。今の顔ぶれと違えば、見ていない写真を消さないように断る
  */
 export const inboxDecisionSchema = z
   .object({
     version: z.number().int().min(1),
     decision: z.enum(["publish", "reject", "photos"]),
-    accept_media_ids: mediaIdList,
-    hide_media_ids: mediaIdList,
+    pending_media_ids: mediaIdList,
+    accept_media_ids: mediaIdList.default([]),
+    hide_media_ids: mediaIdList.default([]),
     cover_media_id: idSchema.nullable().default(null),
   })
   .strict();
@@ -280,6 +282,32 @@ export function coverToSend(
   const first = media.find((m) => m.status === "active" || (m.status === "pending" && acceptedIds.has(m.id)));
   const current = media.find((m) => m.status === "active");
   return cover === current?.id && first === current ? null : cover;
+}
+
+/** 確認画面での写真の選択。選んだときに見えていた写真（seen）も残し、あとから届いた写真と区別する */
+export interface PhotoChoice {
+  /** 選んだときに出ていた採用待ちの写真 */
+  seen: string[];
+  accepted: string[];
+  removed: string[];
+  /** 一覧に使う 1 枚。null は選んでいない（残る写真の先頭） */
+  cover: string | null;
+}
+
+/**
+ * 残しておいた選択を、今の写真に合わせる（画面側）。初めて見る採用待ちの写真は「残す」を初期値にし、
+ * もうない写真の選択は捨てる。media は一覧と同じ並び（sort_order 順）
+ */
+export function applyPhotoChoice(
+  saved: PhotoChoice | null,
+  media: readonly { id: string; status: MediaStatus }[],
+): { accepted: Set<string>; removed: Set<string>; cover: string | null } {
+  const pending = media.filter((m) => m.status === "pending").map((m) => m.id);
+  const active = media.filter((m) => m.status === "active").map((m) => m.id);
+  const accepted = pending.filter((id) => !saved?.seen.includes(id) || saved.accepted.includes(id));
+  const removed = active.filter((id) => saved?.removed.includes(id));
+  const remaining = [...active.filter((id) => !removed.includes(id)), ...accepted];
+  return { accepted: new Set(accepted), removed: new Set(removed), cover: keepCover(saved?.cover ?? null, remaining) };
 }
 
 /**
